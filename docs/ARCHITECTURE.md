@@ -97,6 +97,7 @@ EANyra/
     ROADMAP.md
     old/                         archived source documents, not authoritative
   skills/eanyra/SKILL.md
+  skills/optional/              opt-in skills, not installed by default
   instance_example/           versioned defaults; no personal data
     accounts.json.example
     context/

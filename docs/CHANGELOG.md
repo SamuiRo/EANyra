@@ -7,6 +7,19 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.1.1 — 2026-12-06
+
+### Added
+
+- Optional agent skill `post-signal` (`skills/optional/post-signal/SKILL.md`,
+  see [skills/optional/README.md](../skills/optional/README.md)): saves
+  post-worthy moments from the agent's work as signals (`signal_add`) for the
+  right persona, behind a strict filter. It is not part of the default setup
+  and is manual by default (`disable-model-invocation: true`); deleting that
+  line in an installed copy makes it automatic.
+
+No change to EANyra itself; nothing to do when upgrading.
+
 ## 5.1.0 — 2026-11-27
 
 Audience numbers of Telegram channels, persona sources that fill signals by

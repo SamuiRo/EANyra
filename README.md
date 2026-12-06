@@ -714,6 +714,8 @@ Runtime configuration is centralized in `src/config/app.config.js`.
 - [Twitter Scraping Status](docs/TWITTER_SCRAPING_STATUS.md): current
   implementation state, verified behavior, and unresolved reply discovery.
 - [Agent skill](skills/eanyra/SKILL.md): intended AI-agent content workflow.
+- [Optional skills](skills/optional/README.md): not installed by default, such
+  as `post-signal` (save post-worthy moments from work as signals).
 
 ## Development Notes
 
