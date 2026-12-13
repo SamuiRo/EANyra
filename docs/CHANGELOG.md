@@ -7,6 +7,25 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.2.0 — 2026-12-13
+
+Draft and post numbers in the web UI, so "draft #9" from an agent can be found.
+
+### Added
+
+- **`#N` on every draft and post.** The web UI shows the draft `id` (the one
+  `draft_create`, `drafts_list` and `draft_get` use) as a `#N` link on each
+  draft card and in the "Що працює" table, and the post `id` on each post
+  card.
+- **Go to `#N`.** «Контент» → «Чернетки» has a "Перейти до чернетки" field;
+  the address `#drafts/N` opens that draft whatever the filters, and
+  `#posts/N` (or searching `#N` in «Пости») opens that post.
+- `posts_get` accepts `id`: it returns only that post (even a repost or
+  reply); persona, platform and account filters still apply.
+- `draft_create` asks agents to refer to drafts as `#<id>`.
+
+Nothing to do when upgrading.
+
 ## 5.1.1 — 2026-12-06
 
 ### Added

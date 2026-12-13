@@ -59,10 +59,16 @@ export const postTools = [
       '\n  "recent"         — newest first (default)' +
       '\n  "top_engagement" — ranked by likes + reposts' +
       '\n  "sample"         — balanced mix: 50% top engagement + 50% recent; best for style calibration' +
-      '\n\nExcludes reposts and replies by default.',
+      '\n\nExcludes reposts and replies by default.' +
+      '\n\nWith id, returns only that post (the #N the web UI shows), whatever its type.',
     inputSchema: {
       type: 'object',
       properties: {
+        id: {
+          type:        'integer',
+          minimum:     1,
+          description: 'Return only the post with this id (shown as #N in the web UI). Other filters still apply.',
+        },
         platform: {
           type:        'string',
           enum:        SUPPORTED_PLATFORMS,
@@ -115,6 +121,7 @@ export const postTools = [
       },
     },
     async handler({
+      id,
       platform,
       type            = 'recent',
       limit           = MCP.defaultPostLimit,
@@ -131,7 +138,12 @@ export const postTools = [
       const conds  = ['1=1'];
       const params = [];
 
-      if (!include_reposts) {
+      if (id !== undefined) {
+        conds.push('p.id = ?');
+        params.push(Number(id));
+      }
+      // A post asked for by its number is returned even if it is a repost or reply.
+      if (!include_reposts && id === undefined) {
         conds.push('p.is_repost = 0');
       }
       const usernames = [...new Set([...(accounts ?? []), ...(account ? [account] : [])]
@@ -158,7 +170,7 @@ export const postTools = [
         conds.push("p.posted_at >= datetime('now', ? || ' days')");
         params.push(`-${Number(since_days)}`);
       }
-      if (!include_replies) {
+      if (!include_replies && id === undefined) {
         conds.push('p.is_reply = 0');
       }
       if (unused_only) {
@@ -179,7 +191,7 @@ export const postTools = [
 
       let rows;
 
-      if (type === 'sample') {
+      if (type === 'sample' && id === undefined) {
         const half = Math.ceil(cap / 2);
         // Build the WHERE clause twice (once per sub-query), params duplicated accordingly
         rows = await query(`

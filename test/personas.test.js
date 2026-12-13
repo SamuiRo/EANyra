@@ -181,6 +181,12 @@ test('MCP resolves a persona from the target account and scopes posts to it', { 
 
   const brandPosts = (await call('posts_get', { persona: 'brand', limit: 50 })).body;
   assert.deepEqual(brandPosts.posts.map(post => post.account).sort(), ['brand_channel', 'business']);
+  // posts_get with id opens one post (the #N of the web UI); other filters still apply.
+  const [firstBrand] = brandPosts.posts;
+  const byId = (await call('posts_get', { id: firstBrand.id })).body;
+  assert.deepEqual(byId.posts.map(post => post.id), [firstBrand.id]);
+  assert.equal((await call('posts_get', { id: firstBrand.id, persona: 'anime' })).body.count, 0);
+  assert.equal((await call('posts_get', { id: firstBrand.id, type: 'sample' })).body.count, 1);
   const sampled = (await call('posts_get', { persona: 'anime', type: 'sample', limit: 10 })).body;
   assert.deepEqual(sampled.posts.map(post => post.account), ['anime_fan']);
   assert.equal((await call('posts_search', { query: 'Post by', persona: 'anime' })).body.count, 1);

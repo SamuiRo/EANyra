@@ -176,3 +176,5 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
   .tabs { order: 3; flex-basis: 100%; }
   .view { padding: 12px; }
 }
+.item-id { color: var(--accent); font-size: 13px; font-weight: 700; text-decoration: none; }
+.item-id:hover { text-decoration: underline; }

@@ -451,7 +451,8 @@ one-time access token; the page then offers to create the vault.
   `posting_frequency` vs. real posts), AI and manual drafts with edit, approve,
   discard; X/LinkedIn drafts open the official compose dialog with the text
   filled in and are then marked published with their URL; Telegram drafts are
-  published after confirmation.
+  published after confirmation. Every draft shows its number `#N` (the `id`
+  agents use); "Перейти до чернетки" or the address `#drafts/N` opens it.
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.
@@ -465,7 +466,9 @@ one-time access token; the page then offers to create the vault.
   YAML with live validation; saving syncs the AI context immediately;
   deleted projects/personas go to `context/.trash/`.
 - **Пости / Сигнали:** browse and search collected posts by persona,
-  platform and engagement; unused signals; add ideas and links as signals.
+  platform and engagement (each post shows its `#N`; searching `#N` or the
+  address `#posts/N` opens that post); unused signals; add ideas and links as
+  signals.
 - **Telegram:** drafts prepared by the AI (MCP) or in the form; publish only
   after an explicit confirmation.
 - **Задачі:** collection jobs from MCP, the browser and the scheduler.

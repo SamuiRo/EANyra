@@ -97,7 +97,8 @@ export function buildContentTools({ publications, content = createContentService
         'signal_ids of the signals the post is based on: they are marked used once it is published. ' +
         'Creating a draft never publishes anything. X and LinkedIn drafts are always published by the ' +
         'author manually; Telegram drafts can be published with draft_prepare_telegram + telegram_post_publish ' +
-        'after approval. Write one draft per platform version.',
+        'after approval. Write one draft per platform version. Refer to a draft as #<id> when talking to ' +
+        'the author: the web UI shows that number on every draft and opens it at #drafts/<id>.',
       inputSchema: {
         type: 'object', required: ['platform', 'text'],
         properties: {

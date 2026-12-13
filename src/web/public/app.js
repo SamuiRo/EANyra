@@ -74,6 +74,9 @@ const tool = (name, args = {}) => api(`/api/tools/${name}`, { method: 'POST', bo
 let session = null;
 let currentView = 'overview';
 let refreshTimer = null;
+// The #N of a draft or post opened by link: #drafts/9, #posts/42.
+let routeId = null;
+const ROUTE_VIEW = { drafts: 'content', posts: 'posts' };
 
 function toast(message, ms = 4000) {
   const node = $('#toast');
@@ -144,10 +147,27 @@ function showApp() {
   navigate(location.hash.slice(1) || 'overview');
 }
 
-async function navigate(view) {
+/** `#N`, `N` or ` # N ` → N; anything else → null. */
+function parseNumber(value) {
+  const match = String(value ?? '').trim().match(/^#?\s*(\d{1,12})$/);
+  const id = match ? Number(match[1]) : 0;
+  return id >= 1 && Number.isSafeInteger(id) ? id : null;
+}
+
+/** Keep the address bar in step with an opened #N without re-rendering. */
+function setRoute(route, id = null) {
+  routeId = id;
+  const hash = id ? `${route}/${id}` : route;
+  if (location.hash.slice(1) !== hash) history.replaceState(null, '', `#${hash}`);
+}
+
+async function navigate(route) {
+  const [name, arg] = String(route).split('/');
+  const id = arg === undefined ? null : parseNumber(arg);
+  let view = ROUTE_VIEW[name] ?? name;
   if (!VIEWS[view]) view = 'overview';
   currentView = view;
-  if (location.hash.slice(1) !== view) history.replaceState(null, '', `#${view}`);
+  setRoute(id && ROUTE_VIEW[name] ? name : view, ROUTE_VIEW[name] ? id : null);
   for (const button of document.querySelectorAll('#tabs button')) {
     button.classList.toggle('active', button.dataset.view === view);
   }
@@ -319,8 +339,22 @@ const VIEWS = {
     const state = VIEWS.content.state ??= { show: 'active', persona: '', platform: '' };
     const list = h('div', { class: 'stack' }, empty('Завантаження…'));
 
+    const showAll = () => { setRoute('content'); loadDrafts(); };
     const loadDrafts = async () => {
       try {
+        if (routeId) {
+          const id = routeId;
+          const draft = await tool('draft_get', { id }).catch(error => {
+            if (error.status === 404 || /Unknown draft/.test(error.message)) return null;
+            throw error;
+          });
+          list.replaceChildren(
+            h('div', { class: 'row between' }, h('strong', {}, `Чернетка #${id}`),
+              h('button', { class: 'small ghost', onclick: showAll }, 'Показати всі чернетки')),
+            draft ? renderContentDraft(draft) : empty(`Чернетки #${id} немає.`),
+          );
+          return;
+        }
         const drafts = (await tool('drafts_list', {
           limit: 200, ...(state.persona ? { persona: state.persona } : {}), ...(state.platform ? { platform: state.platform } : {}),
         })).filter(d => state.show === 'all' || (state.show === 'active' ? ['draft', 'approved'].includes(d.status) : d.status === state.show));
@@ -345,10 +379,11 @@ const VIEWS = {
     )));
 
     const filters = h('div', { class: 'filters' },
-      selectField('Показати', [['active', 'Чекають рішення'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; loadDrafts(); }),
-      selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; loadDrafts(); }),
-      selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; loadDrafts(); }),
+      selectField('Показати', [['active', 'Чекають рішення'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; showAll(); }),
+      selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; showAll(); }),
+      selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; showAll(); }),
     );
+    const jump = numberJump('Перейти до чернетки', id => { setRoute('drafts', id); loadDrafts(); });
     loadDrafts();
     return [
       card(
@@ -359,7 +394,7 @@ const VIEWS = {
           h('tbody', {}, planRows))) : empty('Немає акаунтів для публікацій.'),
       ),
       newDraftForm(personas),
-      card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), filters), list),
+      card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), h('div', { class: 'row' }, filters, jump)), list),
       perf && performanceCard(perf),
     ];
   },
@@ -754,13 +789,19 @@ const VIEWS = {
     const state = VIEWS.posts.state ??= { persona: '', platform: '', type: 'recent', search: '', limit: 30 };
     const results = h('div', { class: 'stack' }, empty('Завантаження…'));
 
+    if (routeId) state.search = `#${routeId}`;
     const load = async () => {
       const args = { limit: state.limit, ...(state.persona ? { persona: state.persona } : {}), ...(state.platform ? { platform: state.platform } : {}) };
+      // "#42" opens post 42 whatever the filters; other text is a full-text search.
+      const id = /^#\s*\d+$/.test(state.search.trim()) ? parseNumber(state.search) : null;
+      setRoute('posts', id);
       try {
-        const data = state.search
+        const data = id
+          ? await tool('posts_get', { id })
+          : state.search
           ? await tool('posts_search', { ...args, query: state.search })
           : await tool('posts_get', { ...args, type: state.type });
-        results.replaceChildren(...(data.posts.length ? data.posts.map(renderPost) : [empty('Нічого не знайдено.')]));
+        results.replaceChildren(...(data.posts.length ? data.posts.map(renderPost) : [empty(id ? `Поста #${id} немає.` : 'Нічого не знайдено.')]));
       } catch (error) {
         results.replaceChildren(h('p', { class: 'error' }, error.message));
       }
@@ -770,7 +811,7 @@ const VIEWS = {
       selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; load(); }),
       selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; load(); }),
       selectField('Відбір', [['recent', 'Нові'], ['top_engagement', 'Найпопулярніші'], ['sample', 'Мікс для стилю']], state.type, v => { state.type = v; load(); }),
-      h('label', {}, 'Пошук', h('input', { type: 'search', value: state.search, placeholder: 'текст…', oninput: e => { state.search = e.target.value; } })),
+      h('label', {}, 'Пошук', h('input', { type: 'search', value: state.search, placeholder: 'текст або #N', title: '#N відкриває пост із цим номером', oninput: e => { state.search = e.target.value; } })),
       h('button', { type: 'submit' }, 'Знайти'),
     );
     load();
@@ -838,9 +879,27 @@ function safeLink(url, text) {
   }
 }
 
+/** The #N agents use for a draft or post; a link that opens it. */
+function numberLink(route, id) {
+  return h('a', { class: 'item-id mono', href: `#${route}/${id}`, title: `Посилання на #${id}` }, `#${id}`);
+}
+
+/** Small "go to #N" form. */
+function numberJump(label, onJump) {
+  const input = h('input', { type: 'text', inputmode: 'numeric', placeholder: '#N', size: 6, 'aria-label': label });
+  return h('form', { class: 'filters', onsubmit: event => {
+    event.preventDefault();
+    const id = parseNumber(input.value);
+    if (!id) { toast('Введіть номер, наприклад #9.'); return; }
+    input.value = '';
+    onJump(id);
+  } }, h('label', {}, label, input), h('button', { type: 'submit' }, 'Перейти'));
+}
+
 function renderPost(post) {
   return h('article', { class: 'card post' },
     h('div', { class: 'post-meta' },
+      numberLink('posts', post.id),
       badge(post.platform, 'running'), post.account && h('span', {}, `@${post.account}`), h('span', {}, when(post.posted_at)),
       h('span', {}, `♥ ${fmt(post.likes)}`), h('span', {}, `↻ ${fmt(post.reposts)}`), h('span', {}, `💬 ${fmt(post.replies)}`),
       post.views !== null && h('span', {}, `👁 ${fmt(post.views)}`),
@@ -1486,6 +1545,7 @@ function renderContentDraft(draft) {
 
   fill(
     h('div', { class: 'post-meta' },
+      numberLink('drafts', draft.id),
       badge(DRAFT[draft.status] ?? draft.status, DRAFT_KIND[draft.status]),
       badge(PLATFORM_LABEL[draft.platform] ?? draft.platform, 'running'),
       h('span', {}, draft.account ? `@${draft.account}` : 'акаунт не вибрано'),
@@ -1530,7 +1590,7 @@ function performanceCard(perf) {
       h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Пост'), h('th', {}, 'Акаунт'), h('th', {}, 'Реакції'), h('th', {}, 'Відносно типового'))),
         h('tbody', {}, perf.drafts.slice(0, 10).map(d => h('tr', {},
-          h('td', { class: 'preserve' }, d.text.length > 120 ? `${d.text.slice(0, 120)}…` : d.text),
+          h('td', { class: 'preserve' }, numberLink('drafts', d.id), ' ', d.text.length > 120 ? `${d.text.slice(0, 120)}…` : d.text),
           h('td', { class: 'mono' }, `${d.platform}/${d.account ?? '—'}`),
           h('td', {}, `♥ ${fmt(d.likes)} ↻ ${fmt(d.reposts)} 💬 ${fmt(d.replies)}`),
           h('td', {}, ratio(d.vs_median)),
