@@ -1561,13 +1561,39 @@ function renderContentDraft(draft) {
       h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
     draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
     textView,
+    draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
     draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
+    draft.revision_count > 1 && revisionHistory(draft),
     draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
     draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
     sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
     actions.length && h('div', { class: 'draft-actions' }, actions),
   );
   return node;
+}
+
+const REVISION_AUTHOR = { agent: 'ШІ', author: 'ви', unknown: 'до історії версій' };
+const REVISION_KIND = { created: 'створено', edit: 'правка', published: 'опубліковано', imported: 'текст до v5.3.0' };
+
+/** Every text the draft had, loaded when opened. */
+function revisionHistory(draft) {
+  const list = h('div', { class: 'stack' }, empty('Завантаження…'));
+  const details = h('details', { class: 'revisions' }, h('summary', {}, `Історія версій (${draft.revision_count})`), list);
+  details.addEventListener('toggle', async () => {
+    if (!details.open || details.dataset.loaded) return;
+    try {
+      const { revisions } = await tool('draft_get', { id: draft.id });
+      details.dataset.loaded = '1';
+      list.replaceChildren(...[...revisions].reverse().map(revision => h('div', { class: 'revision stack' },
+        h('div', { class: 'post-meta' },
+          badge(REVISION_KIND[revision.kind] ?? revision.kind, revision.kind === 'published' ? 'success' : 'skipped'),
+          h('span', {}, REVISION_AUTHOR[revision.author] ?? revision.author), h('span', {}, when(revision.created_at))),
+        h('div', { class: 'preserve' }, revision.text))));
+    } catch (error) {
+      list.replaceChildren(h('p', { class: 'error' }, error.message));
+    }
+  });
+  return details;
 }
 
 function ratio(value) {

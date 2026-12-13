@@ -147,6 +147,14 @@ test('context sync stores personas, rejects conflicts without partial writes, an
 test('MCP resolves a persona from the target account and scopes posts to it', { timeout: 30000 }, async t => {
   const { dir, storage, accountsPath, contextDir, repo, sequelize, closers } = await fixture(t);
   assert.deepEqual((await repo.sync()).errors, []);
+  // An agent draft the author edited, and one they rejected with a reason (brand persona).
+  const draftSql = `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, discard_reason, created_by, created_at, updated_at)
+    VALUES ('brand', 'twitter', 'business', ?, ?, '[]', ?, 'ai', '2026-12-13T10:00:00Z', '2026-12-13T10:00:00Z')`;
+  const [editedId] = await sequelize.query(draftSql, { replacements: ['Shipped it.', 'approved', null], type: 'INSERT' });
+  await sequelize.query(draftSql, { replacements: ['Huge news!!!', 'discarded', 'No hype.'] });
+  await sequelize.query(`INSERT INTO draft_revisions (draft_id, text, author, kind, created_at) VALUES
+    (?, 'We are thrilled to ship it!', 'agent', 'created', '2026-12-13T10:00:00Z'),
+    (?, 'Shipped it.', 'author', 'edit', '2026-12-13T10:05:00Z')`, { replacements: [editedId, editedId] });
   await sequelize.close();
   const env = { ...process.env, INSTANCE_DIR: dir, DB_PATH: storage, DATA_DIR: dir, ACCOUNTS_CONFIG_PATH: accountsPath,
     CONTEXT_DIR: contextDir, MCP_TRANSPORT: 'stdio', TELEGRAM_BOT_TOKEN: '',
@@ -175,6 +183,14 @@ test('MCP resolves a persona from the target account and scopes posts to it', { 
   assert.equal(anime.persona.slug, 'anime');
   assert.deepEqual(anime.voice, { tone: 'Casual' }, 'the old shared voice.yaml is not used');
   assert.deepEqual(anime.projects, []);
+  assert.deepEqual(anime.voice_samples.edits, [], 'samples never cross personas');
+  const brand = (await call('context_get', { account: 'twitter/business' })).body;
+  assert.deepEqual(brand.voice_samples.edits.map(e => [e.agent_text, e.author_text]), [['We are thrilled to ship it!', 'Shipped it.']]);
+  assert.deepEqual(brand.voice_samples.rejected.map(r => r.reason), ['No hype.']);
+  assert.deepEqual((await call('context_get', { account: 'telegram/brand_channel' })).body.voice_samples.edits, [],
+    'with an account only its platform is sampled');
+  const revisions = (await call('draft_get', { id: editedId })).body.revisions;
+  assert.deepEqual(revisions.map(r => r.author), ['agent', 'author']);
   assert.equal((await call('context_get', { account: 'telegram/brand_channel' })).body.persona.slug, 'brand');
   assert.match((await call('context_get', { persona: 'anime', account: 'twitter/business' })).body.error, /belongs to "brand"/);
   assert.match((await call('context_get', { persona: 'missing' })).body.error, /Known personas: anime, brand/);

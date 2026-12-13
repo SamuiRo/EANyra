@@ -24,6 +24,10 @@ import { parseFrequency } from '../../shared/frequency.js';
 export { parseFrequency };
 
 export const DRAFT_STATUSES = ['draft', 'approved', 'published', 'discarded'];
+/** Who wrote a revision: the agent (MCP), the author (web UI, publication) or unknown (before v5.3.0). */
+export const REVISION_AUTHORS = ['agent', 'author', 'unknown'];
+const SAMPLE_TEXT = 1500;
+const MAX_REASON = 2000;
 /** Soft limits shown as warnings; Telegram's is enforced by its API. */
 const LENGTH_LIMITS = { twitter: 280, linkedin: 3000, telegram: 4096 };
 const HARD_LIMITS = { telegram: 4096, threads: 500 };
@@ -62,6 +66,7 @@ export class ContentService {
        VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`,
       [target.persona, target.platform, target.account, body, JSON.stringify(signals), notes, created_by, ts, ts],
     );
+    await this.#addRevision(lastID, body, created_by === 'user' ? 'author' : 'agent', 'created', ts);
     return this.getDraft(lastID);
   }
 
@@ -70,6 +75,8 @@ export class ContentService {
     const row = await this.db.get(`${DRAFT_SELECT} WHERE d.id = ?`, [assertId(id)]);
     if (!row) throw Object.assign(new Error(`Unknown draft ${id}.`), { status: 404 });
     const draft = formatDraft(row);
+    draft.revisions = await this.db.all(
+      'SELECT id, author, kind, text, created_at FROM draft_revisions WHERE draft_id = ? ORDER BY id', [draft.id]);
     if (draft.signal_ids.length) {
       draft.signals = await this.db.all(
         `SELECT id, source, signal_type, title, url, used_for_content FROM signals WHERE id IN (${draft.signal_ids.map(() => '?').join(', ')})`,
@@ -106,7 +113,11 @@ export class ContentService {
     return rows.map(formatDraft);
   }
 
-  async updateDraft(id, { text, notes, status, signal_ids }) {
+  /**
+   * `scope` tells who changes the text: the author's web UI (`{ author: true }`)
+   * or an agent. Every text change is kept as a revision.
+   */
+  async updateDraft(id, { text, notes, status, signal_ids, reason }, scope) {
     const draft = await this.getDraft(id);
     if (draft.status === 'published') throw new Error('A published draft cannot be changed.');
     if (status !== undefined && !['draft', 'approved', 'discarded'].includes(status)) {
@@ -115,16 +126,26 @@ export class ContentService {
     if (text !== undefined && draft.telegram?.status && !['draft', 'failed'].includes(draft.telegram.status)) {
       throw new Error('This draft is already being sent to Telegram; its text can no longer change.');
     }
+    const discarded = status === 'discarded' || (status === undefined && draft.status === 'discarded');
+    if (reason !== undefined && !discarded) {
+      throw new Error('reason explains a rejection: pass it with status "discarded" (or for a discarded draft).');
+    }
     const fields = [];
     const params = [];
+    const changedText = text !== undefined && text !== draft.text;
     if (text !== undefined) { fields.push('text = ?'); params.push(assertText(text, draft.platform)); }
+    if (reason !== undefined) { fields.push('discard_reason = ?'); params.push(assertReason(reason)); }
+    // A draft taken back from the rejected ones is no longer an anti-example.
+    else if (status !== undefined && status !== 'discarded' && draft.status === 'discarded') fields.push('discard_reason = NULL');
     if (notes !== undefined) { fields.push('notes = ?'); params.push(notes); }
     if (status !== undefined) { fields.push('status = ?'); params.push(status); }
     if (signal_ids !== undefined) { fields.push('signal_ids = ?'); params.push(JSON.stringify(await this.#assertSignals(signal_ids))); }
     if (!fields.length) return draft;
+    const ts = this.#ts();
     fields.push('updated_at = ?');
-    params.push(this.#ts());
+    params.push(ts);
     await this.db.run(`UPDATE drafts SET ${fields.join(', ')} WHERE id = ?`, [...params, draft.id]);
+    if (changedText) await this.#addRevision(draft.id, text, scope?.author ? 'author' : 'agent', 'edit', ts);
     return this.getDraft(draft.id);
   }
 
@@ -142,6 +163,7 @@ export class ContentService {
       "UPDATE drafts SET status = 'published', published_url = ?, published_at = ?, updated_at = ? WHERE id = ?",
       [url, ts, ts, draft.id],
     );
+    await this.#addRevision(draft.id, draft.text, 'author', 'published', ts);
     await this.#markSignalsUsed(draft.signal_ids, ts);
     return this.getDraft(draft.id);
   }
@@ -242,7 +264,7 @@ export class ContentService {
   /** Drafts whose Telegram post was sent become published, with the post URL. */
   async reconcileTelegram() {
     const rows = await this.db.all(`
-      SELECT d.id, d.signal_ids, o.receipt FROM drafts d
+      SELECT d.id, d.text, d.signal_ids, o.receipt FROM drafts d
       JOIN telegram_outbox o ON o.request_id = d.telegram_request_id
       WHERE d.status IN ('draft', 'approved') AND o.status = 'sent'`);
     for (const row of rows) {
@@ -252,6 +274,7 @@ export class ContentService {
         "UPDATE drafts SET status = 'published', published_url = ?, published_at = ?, updated_at = ? WHERE id = ?",
         [receipt.url ?? null, ts, this.#ts(), row.id],
       );
+      await this.#addRevision(row.id, row.text, 'author', 'published', ts);
       await this.#markSignalsUsed(parseJson(row.signal_ids, []), ts);
     }
     await linkPublishedDrafts(this.db);
@@ -571,19 +594,90 @@ export class ContentService {
     return Number(row?.n ?? 0);
   }
 
+  async #addRevision(draftId, text, author, kind, ts) {
+    await this.db.run('INSERT INTO draft_revisions (draft_id, text, author, kind, created_at) VALUES (?, ?, ?, ?, ?)',
+      [draftId, text, author, kind, ts]);
+  }
+
+  /** See voiceSamples(). */
+  voiceSamples(options) {
+    return voiceSamples(this.db, options);
+  }
+
   #ts() {
     return this.now().toISOString();
   }
 }
 
+/**
+ * The author's own corrections as examples of a persona's voice:
+ *   edits    — the agent's text and what the author turned it into
+ *              (their last edit, or the text they published);
+ *   rejected — drafts the author discarded, with the reason.
+ * Only drafts of this persona; newest first.
+ *
+ * @param {import('./sql.js').Executor} db
+ * @param {{ persona: string, platform?: string|null, limit?: number }} options
+ */
+export async function voiceSamples(db, { persona, platform = null, limit = 5 }) {
+  const cap = Math.min(Math.max(Number(limit) || 5, 1), 20);
+  const platformCond = platform ? ' AND d.platform = ?' : '';
+  const base = platform ? [persona, platform] : [persona];
+  const rows = await db.all(`
+    SELECT r.draft_id, r.author, r.kind, r.text, r.created_at, d.platform, d.account, d.status
+    FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id
+    WHERE d.persona = ?${platformCond} AND d.status <> 'discarded'
+      AND EXISTS (SELECT 1 FROM draft_revisions x WHERE x.draft_id = d.id AND x.author = 'author' AND x.kind IN ('edit', 'published'))
+    ORDER BY r.draft_id, r.id`, base);
+  const byDraft = new Map();
+  for (const row of rows) {
+    if (!byDraft.has(row.draft_id)) byDraft.set(row.draft_id, []);
+    byDraft.get(row.draft_id).push(row);
+  }
+  const edits = [];
+  for (const revisions of byDraft.values()) {
+    let agent = null;
+    let pair = null;
+    for (const revision of revisions) {
+      if (revision.author === 'agent') agent = revision;
+      else if (revision.author === 'author' && agent && revision.text !== agent.text) {
+        pair = { agent, author: revision };
+      }
+    }
+    if (!pair) continue;
+    const { agent: before, author: after } = pair;
+    edits.push({
+      draft_id: before.draft_id, platform: before.platform, account: before.account,
+      published: before.status === 'published',
+      agent_text: clip(before.text), author_text: clip(after.text), edited_at: after.created_at,
+    });
+  }
+  edits.sort((a, b) => String(b.edited_at).localeCompare(String(a.edited_at)));
+  const rejected = await db.all(`
+    SELECT d.id AS draft_id, d.platform, d.account, d.text, d.discard_reason AS reason, d.updated_at AS rejected_at
+    FROM drafts d
+    WHERE d.persona = ?${platformCond} AND d.status = 'discarded' AND d.discard_reason IS NOT NULL
+    ORDER BY d.updated_at DESC, d.id DESC LIMIT ?`, [...base, cap]);
+  return {
+    edits: edits.slice(0, cap),
+    rejected: rejected.map(row => ({ ...row, text: clip(row.text) })),
+    how_to_use: 'edits: the agent wrote agent_text, the author changed it to author_text: write like author_text. ' +
+      'rejected: drafts the author discarded, with the reason: avoid what the reason names. ' +
+      'These are the author\'s own texts for this persona only.',
+  };
+}
+
+const clip = text => (text.length > SAMPLE_TEXT ? `${text.slice(0, SAMPLE_TEXT)}…` : text);
+
 const URGENCY = { overdue: 0, due: 1, on_track: 2, no_target: 3 };
 
 const DRAFT_SELECT = `
-  SELECT d.*, o.status AS telegram_status, o.error AS telegram_error, o.content_hash AS telegram_content_hash,
+  SELECT d.*, COALESCE(rc.n, 0) AS revision_count, o.status AS telegram_status, o.error AS telegram_error, o.content_hash AS telegram_content_hash,
          p.likes AS post_likes, p.reposts AS post_reposts, p.replies AS post_replies, p.views AS post_views,
          p.posted_at AS post_posted_at, p.raw_url AS post_raw_url, p.account_id AS post_account_id
   FROM drafts d
   LEFT JOIN telegram_outbox o ON o.request_id = d.telegram_request_id
+  LEFT JOIN (SELECT draft_id, COUNT(*) AS n FROM draft_revisions GROUP BY draft_id) rc ON rc.draft_id = d.id
   LEFT JOIN posts p ON p.id = d.post_id`;
 
 function median(values) {
@@ -608,6 +702,8 @@ function formatDraft(row) {
     status: row.status,
     signal_ids: parseJson(row.signal_ids, []),
     notes: row.notes,
+    ...(row.discard_reason ? { discard_reason: row.discard_reason } : {}),
+    revision_count: Number(row.revision_count ?? 0),
     created_by: row.created_by,
     publishing: PLATFORM_CATALOG[row.platform]?.publishing ?? null,
     ...(row.telegram_request_id ? {
@@ -635,6 +731,14 @@ function assertText(text, platform) {
   const max = HARD_LIMITS[platform] ?? MAX_TEXT;
   if (text.length > max) throw new Error(`text is longer than ${max} characters allowed for ${platform}.`);
   return text;
+}
+
+function assertReason(reason) {
+  if (reason === null) return null;
+  if (typeof reason !== 'string') throw new Error('reason must be text.');
+  const value = reason.trim();
+  if (value.length > MAX_REASON) throw new Error(`reason is longer than ${MAX_REASON} characters.`);
+  return value || null;
 }
 
 function assertId(id) {

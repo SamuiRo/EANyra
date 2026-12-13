@@ -1,6 +1,8 @@
 import fs   from 'node:fs/promises';
 import path  from 'node:path';
-import { query, queryOne } from './db.js';
+import * as mcpDb from './db.js';
+import { voiceSamples } from '../services/ContentService.js';
+import { mcpExecutor } from '../services/sql.js';
 import { MCP, PATHS } from '../../config/app.config.js';
 import { accountKey, mergePersonaContext, isIsolated, withoutIsolatedProjects } from '../../config/personaConfig.js';
 import { validateAccounts } from '../../config/accountConfig.js';
@@ -70,7 +72,9 @@ const contextTools = [
       'accounts across platforms with its own voice, bio and platform rules (nothing is shared between ' +
       'personas). When writing for a specific account, pass account (e.g. "twitter/name") or persona. ' +
       'Never mix the voice or projects of different personas. Without arguments the result lists the ' +
-      'personas and the active projects.',
+      'personas and the active projects. With a persona or account the result also has voice_samples: ' +
+      'the author\'s edits of agent drafts (agent_text → author_text) and drafts they rejected with the reason, ' +
+      'for that persona only (and that account\'s platform). Follow the edits and avoid what was rejected.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -118,11 +122,14 @@ const contextTools = [
               'and to assign the account in the web UI («Акаунти» → edit → Персона) before writing for it.',
           };
         }
-        return mergePersonaContext(global, selected, await loadPersonas());
+        const context = mergePersonaContext(global, selected, await loadPersonas());
+        const samplePlatform = account ? (account.includes('/') ? account.split('/')[0] : platform)?.toLowerCase() : null;
+        context.voice_samples = await voiceSamples(mcpExecutor(mcpDb), { persona: selected.slug, platform: samplePlatform ?? null });
+        return context;
       }
 
       if (key) {
-        const row = await queryOne(
+        const row = await mcpDb.queryOne(
           'SELECT value FROM user_context WHERE key = ?',
           [key],
         );
@@ -154,13 +161,13 @@ async function configuredAccounts() {
     return validateAccounts(JSON.parse(await fs.readFile(PATHS.accountsConfig, 'utf8')))
       .filter(entry => entry.active !== false && entry.archive !== true);
   } catch {
-    return query(`SELECT platform, username FROM accounts
+    return mcpDb.query(`SELECT platform, username FROM accounts
       WHERE is_active = 1 AND is_archived = 0 ORDER BY platform, username`);
   }
 }
 
 export async function loadGlobalContext() {
-  const rows = await query('SELECT key, value FROM user_context ORDER BY key');
+  const rows = await mcpDb.query('SELECT key, value FROM user_context ORDER BY key');
   const ctx  = {};
   for (const row of rows) {
     // Projects come from the projects table below; personas are listed separately;
@@ -169,7 +176,7 @@ export async function loadGlobalContext() {
     ctx[row.key] = tryParse(row.value, row.value);
   }
 
-  const projects = await query(`
+  const projects = await mcpDb.query(`
     SELECT slug, name, status, description,
            tech_stack, links, content_angles, posting_rules
     FROM   projects

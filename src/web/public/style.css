@@ -178,3 +178,6 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
 }
 .item-id { color: var(--accent); font-size: 13px; font-weight: 700; text-decoration: none; }
 .item-id:hover { text-decoration: underline; }
+.revisions summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.revision { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 8px; }
+.warn { color: var(--warn); }

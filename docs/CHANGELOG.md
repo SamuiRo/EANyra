@@ -7,6 +7,34 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.3.0 — 2026-12-13
+
+Drafts keep every text they had, and the author's edits and rejections teach
+the persona's voice.
+
+### Added
+
+- **Draft revisions.** New table `draft_revisions`: the agent's text, every
+  edit (by the agent through MCP or by the author in the web UI) and the
+  published text. `draft_get` returns them as `revisions` (`author`: `agent`,
+  `author` or `unknown`; `kind`: `created`, `edit`, `published`, `imported`);
+  `drafts_list` and `draft_get` give `revision_count`. The web UI shows
+  "Історія версій" on a draft card.
+- **Rejected with a reason.** `draft_update` accepts `reason` with status
+  `discarded` (stored as `discard_reason`, shown on the card; cleared when the
+  draft is restored).
+- **Voice samples in `context_get`.** With a persona or account the result has
+  `voice_samples`: `edits` (the agent's text → the author's later text, newest
+  first) and `rejected` (discarded drafts with their reason), up to 5 each,
+  only that persona's drafts and, with an account, only its platform. The MCP
+  instructions tell agents to write like the edits.
+
+### Upgrading
+
+The migration `20261213_draft_revisions` runs on start. Existing drafts get
+one revision with their current text and author `unknown`, so they never
+count as the agent's or the author's text. Nothing else to do.
+
 ## 5.2.0 — 2026-12-13
 
 Draft and post numbers in the web UI, so "draft #9" from an agent can be found.

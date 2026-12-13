@@ -364,7 +364,7 @@ content_plan_get ─► context_get(persona) ─► signals_get ─► posts_get
 |---|---|
 | `content_plan_get` | Which accounts are overdue/due vs. `platforms.<platform>.posting_frequency` (e.g. `"3 posts per week"`, `"daily"`, `"щодня"`), with waiting drafts and unused signals |
 | `signal_add` | Save an idea, link or note as material, optionally for one persona |
-| `draft_create` / `draft_update` / `drafts_list` / `draft_get` | Drafts per platform and account; persona derived from the account; source `signal_ids` |
+| `draft_create` / `draft_update` / `drafts_list` / `draft_get` | Drafts per platform and account; persona derived from the account; source `signal_ids`; every text kept as a revision; `reason` for a rejected draft |
 | `draft_prepare_telegram` | Turn a Telegram draft into an outbox request; publishing still needs `telegram_post_publish` and approval |
 | `draft_mark_published` | Record a post the author published themselves; marks its signals used |
 | `content_performance_get` | How published drafts performed vs. the account's median post, by signal type and AI vs. author |
@@ -453,6 +453,7 @@ one-time access token; the page then offers to create the vault.
   filled in and are then marked published with their URL; Telegram drafts are
   published after confirmation. Every draft shows its number `#N` (the `id`
   agents use); "Перейти до чернетки" or the address `#drafts/N` opens it.
+  "Історія версій" shows every text the draft had (AI, your edits, published).
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.
@@ -616,7 +617,8 @@ brand and an anime account), group them into personas in
 `instance/context/personas/<slug>.yaml`. A persona lists its accounts across
 platforms (`twitter/...`, `linkedin/...`, `telegram/...`) and has its own voice,
 bio, platform rules and projects on top of the global files. MCP agents call
-`context_get` with the target account or persona and filter posts with
+`context_get` with the target account or persona (its `voice_samples` are
+your edits of earlier agent drafts and rejected drafts with the reason) and filter posts with
 `persona`, so each account gets its own context.
 
 See the [Author Context Guide](docs/CONTEXT_GUIDE.md) for every supported field,

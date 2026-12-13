@@ -503,7 +503,19 @@ Posts prepared by the agent (`created_by: ai`) or the author (`user`):
 `published_at`, and `telegram_request_id` linking a Telegram draft to its
 `telegram_outbox` request (`draft-<id>-<text hash>`, so preparing the same text
 twice is idempotent). A sent outbox request marks its draft published; any
-publication marks the draft's signals `used_for_content`.
+publication marks the draft's signals `used_for_content`. `discard_reason`
+holds why the author rejected a draft.
+
+#### `draft_revisions`
+
+Every text a draft had, oldest first: `draft_id`, `text`, `author` (`agent` =
+through MCP, `author` = the web UI or a publication, `unknown` = drafts from
+before v5.3.0, imported once with their text at that time), `kind`
+(`created`, `edit`, `published`, `imported`) and `created_at`. A text change
+adds a row only when the text differs. `voiceSamples` (in `ContentService`)
+pairs each draft's latest agent text with the author's later text and lists
+rejected drafts with a reason; `context_get` returns them for one persona as
+`voice_samples`.
 
 `drafts.post_id` links a published draft to its collected post. After every
 collection run (and when drafts are read) `linkPublishedDrafts` reduces the

@@ -196,6 +196,28 @@ const migrations = [
       }, transaction);
     },
   },
+  {
+    name: '20261213_draft_revisions',
+    async up({ queryInterface, transaction }) {
+      // Every text a draft had: the agent's, each edit of the author, the published one.
+      await createTableIfMissing(queryInterface, 'draft_revisions', {
+        id:         { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:   { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        text:       { type: DataTypes.TEXT, allowNull: false },
+        author:     { type: DataTypes.STRING(16), allowNull: false },
+        kind:       { type: DataTypes.STRING(16), allowNull: false },
+        created_at: { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'draft_revisions', 'draft_revisions_draft_id', ['draft_id'], transaction);
+      // Why the author rejected a draft: an anti-example of the persona's voice.
+      await addColumnIfMissing(queryInterface, 'drafts', 'discard_reason', { type: DataTypes.TEXT, allowNull: true }, transaction);
+      // Drafts written before revisions existed keep their current text, author unknown.
+      await queryInterface.sequelize.query(`
+        INSERT INTO draft_revisions (draft_id, text, author, kind, created_at)
+        SELECT d.id, d.text, 'unknown', 'imported', d.updated_at FROM drafts d
+        WHERE NOT EXISTS (SELECT 1 FROM draft_revisions r WHERE r.draft_id = d.id)`, { transaction });
+    },
+  },
 ];
 
 export class SchemaMigrator {

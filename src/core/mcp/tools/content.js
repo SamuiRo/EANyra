@@ -131,14 +131,18 @@ export function buildContentTools({ publications, content = createContentService
     },
     {
       name: 'draft_get',
-      description: 'Read one draft with its source signals and Telegram delivery state.',
+      description: 'Read one draft with its source signals, Telegram delivery state, discard_reason and revisions ' +
+        '(every text it had, oldest first: author "agent" = written through MCP, "author" = edited or published by ' +
+        'the author, "unknown" = before revisions were kept).',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),
     },
     {
       name: 'draft_update',
-      description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. Published drafts cannot change.',
+      description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. ' +
+        'Every text change is kept as a revision (draft_get). With status "discarded", pass reason when the author said ' +
+        'why the draft does not work: context_get returns it as an anti-example of the persona\'s voice. Published drafts cannot change.',
       inputSchema: {
         type: 'object', required: ['id'],
         properties: {
@@ -147,10 +151,11 @@ export function buildContentTools({ publications, content = createContentService
           notes: { type: 'string', maxLength: 4000 },
           status: { type: 'string', enum: ['draft', 'approved', 'discarded'] },
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
+          reason: { type: 'string', maxLength: 2000, description: 'Why the author rejected it (with status "discarded"), in their words.' },
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      handler: ({ id: draftId, ...changes }) => content.updateDraft(draftId, changes),
+      handler: ({ id: draftId, ...changes }, scope) => content.updateDraft(draftId, changes, scope),
     },
     {
       name: 'draft_mark_published',
