@@ -114,3 +114,36 @@ export function parseTwitterGraphqlResponse(payload, username) {
   return [...posts.values()];
 }
 
+/**
+ * Follower and following counts of `username` from any Twitter/X GraphQL
+ * response that carries its user object (UserByScreenName, or the author of
+ * a timeline tweet). Other users in the payload are ignored.
+ *
+ * @param {object} payload
+ * @param {string} username
+ * @returns {{ followers: number, following: number|null }|null}
+ */
+export function parseTwitterUserCounts(payload, username) {
+  const wanted = String(username ?? '').toLowerCase();
+  if (!wanted) return null;
+  const seen = new Set();
+  const stack = [payload];
+  while (stack.length) {
+    const value = stack.pop();
+    if (!value || typeof value !== 'object' || seen.has(value)) continue;
+    seen.add(value);
+    const legacy = value.legacy;
+    const screenName = legacy?.screen_name ?? value.core?.screen_name;
+    if (typeof screenName === 'string' && screenName.toLowerCase() === wanted &&
+        Number.isFinite(legacy?.followers_count)) {
+      return {
+        followers: legacy.followers_count,
+        following: Number.isFinite(legacy.friends_count) ? legacy.friends_count : null,
+      };
+    }
+    for (const child of Object.values(value)) {
+      if (child && typeof child === 'object') stack.push(child);
+    }
+  }
+  return null;
+}

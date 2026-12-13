@@ -291,6 +291,9 @@ Collection behavior:
    incomplete.
 8. Merge and deduplicate collected results by tweet ID before persistence.
 9. Stop early when repeated scrolls load no new post IDs.
+10. Read the profile's followers and following from the `UserByScreenName`
+    response (or, failing that, the author of a timeline tweet) and store a
+    daily snapshot in `channel_stats`; missing counts only add a warning.
 
 The orchestrator chooses scrape depth:
 
@@ -523,6 +526,14 @@ published URL to the collector's `platform_id` (X status id, Telegram
 `channel:id`, LinkedIn share/ugcPost id) and fills `post_id`.
 `content_performance_get` scores posts as likes + 2·reposts + replies and
 compares each draft with the median of the same account in the window.
+
+#### `channel_stats` and `invite_link_stats`
+
+Daily audience snapshots, one row per account and UTC day (a later run that
+day replaces it). Telegram stores `subscribers` and the joins of each invite
+link (`invite_link_stats`); X stores followers in `subscribers` and the
+accounts it follows in `following`. Read by `telegram_channel_stats` and
+`twitter_profile_stats`.
 
 #### `source_state`
 

@@ -7,6 +7,28 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.4.0 — 2026-12-13
+
+X followers per day, without copying the number by hand.
+
+### Added
+
+- **Daily X follower snapshot.** Every X collection (`scraper_run` with
+  platform `twitter` or the persona) reads the profile's followers and
+  following from the profile response X already sends (or from the author of
+  a timeline post) and stores one snapshot per UTC day in `channel_stats`
+  (`subscribers` = followers, new column `following`). A collection that gets
+  no counts keeps its posts and reports "Followers not read".
+- **MCP tool `twitter_profile_stats`.** Followers and following today, per
+  day (`history`) and their change in the window (`followers_change`,
+  `following_change`), filtered by `persona` or `account`. Profiles of
+  isolated personas are returned only with their persona.
+
+### Upgrading
+
+The migration `20261214_channel_stats_following` adds the `following` column
+on start. History starts with the first X collection after the upgrade.
+
 ## 5.3.0 — 2026-12-13
 
 Drafts keep every text they had, and the author's edits and rejections teach

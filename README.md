@@ -651,6 +651,8 @@ The registered MCP API is designed to expose:
 - `scraper_status`;
 - `scraper_run`, `scraper_job_get` for background collection;
 - `telegram_messages_get` for channel messages, including forwards and replies;
+- `telegram_channel_stats`, `twitter_profile_stats` for daily audience numbers
+  (Telegram subscribers and invite-link joins, X followers and following);
 - `telegram_publisher_info`, `telegram_publish_targets`;
 - `telegram_post_prepare`, `telegram_post_publish`, `telegram_post_get` for
   explicit Telegram publishing with durable draft and delivery state.

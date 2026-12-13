@@ -218,6 +218,14 @@ const migrations = [
         WHERE NOT EXISTS (SELECT 1 FROM draft_revisions r WHERE r.draft_id = d.id)`, { transaction });
     },
   },
+  {
+    name: '20261214_channel_stats_following',
+    async up({ queryInterface, transaction }) {
+      // X profiles share the daily audience snapshot: followers go to
+      // `subscribers`, the accounts the profile follows to `following`.
+      await addColumnIfMissing(queryInterface, 'channel_stats', 'following', { type: DataTypes.INTEGER, allowNull: true }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

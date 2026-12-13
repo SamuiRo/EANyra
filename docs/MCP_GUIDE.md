@@ -161,6 +161,21 @@ telegram_channel_stats({"account":"telegram/example_channel","link_title":"examp
 `invite_links` з `joins` (накопичено), `joins_in_window`, `requested` та
 історією. Канали ізольованих персон повертаються лише з їхньою персоною.
 
+### Підписники X
+
+Кожен збір X (`scraper_run` з `platform: twitter` або з персоною) зберігає
+денний знімок профілю: followers і following. Читання:
+
+```text
+twitter_profile_stats({"persona":"example-brand","days":7})
+twitter_profile_stats({"account":"twitter/example_brand"})
+```
+
+Відповідь: `followers`, `following`, `as_of`, `followers_change` і
+`following_change` за вікно та `history` по днях. Профілі ізольованих персон
+повертаються лише з їхньою персоною. Історія починається з першого збору
+після v5.4.0.
+
 ## Кілька джерел
 
 Додайте кожен профіль або канал окремим об'єктом у
