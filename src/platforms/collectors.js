@@ -11,7 +11,7 @@
  *   keepWatermark leaves last_scraped_at unchanged (nothing was read);
  *   onSaved runs after persistence with the number of new records.
  *
- * runtime: { credentials, twitterSession(name), telegramScraper(name) }
+ * runtime: { credentials, twitterSession(name), telegramScraper(name), createTwitterScraper? }
  * repos:   { postRepo, signalRepo, stateRepo, linkedinImports, channelStats }
  */
 
@@ -34,7 +34,11 @@ export const COLLECTORS = Object.freeze({
       const browserSession = await runtime.twitterSession(session);
       const page = await browserSession.newPage();
       try {
-        return { records: await createTwitterScraper(page, target).scrapeAccount(account.username) };
+        const scraper = (runtime.createTwitterScraper ?? createTwitterScraper)(page, target);
+        const records = await scraper.scrapeAccount(account.username);
+        // Followers are a daily snapshot; missing them never costs the posts.
+        const warning = await saveTwitterFollowers({ account, profile: scraper.profile, repos });
+        return { records, ...(warning ? { warning } : {}) };
       } finally {
         await page.close();
       }
@@ -227,6 +231,22 @@ export async function collectChannelStats({ account, scraper, repos }) {
     return `Invite link stats not read: ${stats.invites_error}`;
   } catch (error) {
     return `Channel stats not read: ${error.errorMessage ?? error.message}`;
+  }
+}
+
+/**
+ * Store today's followers and following of an X profile.
+ * @returns {Promise<string|null>} a warning when the numbers were not read
+ */
+export async function saveTwitterFollowers({ account, profile, repos }) {
+  if (!repos.channelStats) return null;
+  if (!profile) return 'Followers not read: X sent no profile counts for this account.';
+  try {
+    await repos.channelStats.saveSnapshot(account.id, { subscribers: profile.followers, following: profile.following });
+    print(`  -> audience: ${profile.followers} follower(s), ${profile.following ?? '?'} following`, 'data');
+    return null;
+  } catch (error) {
+    return `Followers not saved: ${error.message}`;
   }
 }
 

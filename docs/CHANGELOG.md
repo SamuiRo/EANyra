@@ -7,6 +7,217 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.10.0 — 2026-12-14
+
+Everything LinkedIn's Post analytics shows can be stored, as snapshots in time.
+
+### Added
+
+- **MCP tool `post_analytics_record`.** A snapshot of a published post's
+  analytics: impressions, members reached, out-of-network share, reactions,
+  comments, reposts, saves, sends, profile viewers and followers from the post,
+  document page views, and free "top demographics" pairs (dimension → value →
+  percent). Every call adds a snapshot with the time the numbers were read, so
+  the same post can be entered after 12 hours and after 7 days. Only the draft
+  id is needed (a draft not yet published is marked published, URL optional).
+  The draft can also take its exact publish time, its format (text, image,
+  document, video, article, poll) and what it tests (`test_variable`,
+  `test_value`).
+- **MCP tool `post_analytics_get`.** Every snapshot of a draft with its age
+  after publishing, engagement and engagement rate, demographics and the change
+  from the first snapshot; the publish weekday and hour in local time.
+- **`content_performance_get`** returns `analytics` (latest snapshot per
+  published draft), `analytics_by_format` and `analytics_by_test` (median
+  impressions and engagement rate per value). Drafts with entered analytics are
+  no longer listed as `not_yet_collected`.
+- **`draft_get` / `drafts_list`** return `post_format`, `test` and
+  `analytics_snapshots`.
+- **Web UI.** «Статистика поста» on a published draft: the latest numbers
+  with their change, audience, all snapshots, and a form for a new snapshot
+  (demographics typed one per line, «Seniority: Senior — 31%»). «Що працює»
+  lists the entered posts with weekday and hour, format, test, impressions and
+  engagement.
+- Migration `20261214_post_analytics` (tables `post_metric_snapshots`,
+  `post_metric_demographics`; drafts get `post_format`, `test_variable`,
+  `test_value`).
+
+## 5.9.0 — 2026-12-14
+
+LinkedIn profile numbers have a home with history instead of a hand-kept table.
+
+### Added
+
+- **MCP tool `linkedin_profile_metrics_record`.** Enter what the LinkedIn
+  profile dashboard shows for a day: search appearances (7 days), profile
+  viewers (90 days), post impressions (7 days), followers, connections, and an
+  optional note. One entry per account and day; entering the same day again
+  changes only the numbers given. The account may be omitted when there is one.
+- **MCP tool `linkedin_profile_stats`.** The latest value of each number with
+  its day, the change inside the window and the history. Profiles of isolated
+  personas are returned only with their persona; recording for them needs the
+  persona too.
+- **Web UI.** «Контент» → «LinkedIn: показники профілю»: current numbers with
+  their change, a form to enter a day, and the history.
+- Migration `20261214_profile_metrics` (table `profile_metrics`).
+
+## 5.8.0 — 2026-12-14
+
+A draft card uses the width of the screen instead of growing downwards.
+
+### Changed
+
+- **Two columns on wide screens (≥ 1100 px).** The post text, review notes
+  and media plan are on the left; persona, author, time, length, the agent's
+  notes and the version history are on the right. Narrow screens keep one
+  column in the same order as before.
+- **Agent notes are split into sections.** A line `=== … ===` starts the log of
+  earlier iterations, which is collapsed. A long paragraph that opens with an
+  upper-case label (`ПИТАННЯ ДО ВЛАСНИКА:`, `VISUAL:`) collapses under that
+  label; questions for the author stay open. Short notes show as before.
+
+No data or MCP changes.
+
+## 5.7.0 — 2026-12-14
+
+The web UI shows at a glance where a section starts and where a single draft
+or post is.
+
+### Changed
+
+- **Sections and items look different.** A section («План публікацій»,
+  «Чернетки», «Опубліковані пости») is a panel with a larger title (20 px)
+  and no outline; a draft, post, signal or persona inside it is a tile in its
+  own tone (`--inset`) instead of another bordered card. The page background
+  is a step darker in the light theme, so sections stand apart from it.
+- **Draft header.** The first row of a draft is its identity: `#N`, status,
+  platform and account; persona, author, time and length follow on a quieter
+  row. The draft text is 15 px with a reading width.
+- **Less noise.** An empty media plan is a «Додати медіа» button instead of a
+  block on every draft. Review panels, the media plan and revisions are
+  filled surfaces instead of side stripes.
+- **Posts tab.** Search results sit inside the «Опубліковані пости» section.
+
+No data or MCP changes.
+
+## 5.6.0 — 2026-12-14
+
+A draft carries its media plan, so the visuals no longer get lost in notes.
+
+### Added
+
+- **Media plan of a draft.** `draft_create` and `draft_update` take `media`:
+  an ordered list of `{ kind, description, status, file? }` (`kind`: `image`,
+  `screenshot`, `slide` for a page of a PDF carousel, `video`; `status`:
+  `todo` or `ready`; `file`: a path or URL once it exists; up to 20 items).
+  `draft_update` replaces the whole list. Drafts return `media` with
+  `position` (1 = first image or slide) and `media_summary` (`total`, `ready`,
+  `todo`, `carousel`). Another tool (for example a carousel renderer) can read
+  the plan with `draft_get` by draft id and write files back the same way.
+- **Web UI.** The draft card shows «Медіа · 1/3 готово · карусель» with each
+  item, a «Готово» / «Ще не готово» toggle and an editor (add, reorder,
+  remove, kind, status, file).
+
+### Upgrading
+
+The migration `20261214_draft_media` adds the column `drafts.media` on start.
+Existing drafts have an empty plan; media described in `notes` stays there.
+
+## 5.5.0 — 2026-12-14
+
+Three review actions on a draft card, so the author's decisions reach the
+agent with words, not just a status.
+
+### Added
+
+- **Review actions in the web UI** («Контент» → draft card), each with a text
+  field: «Відхилити…» (reject with a reason), «Потрібні правки…» (send back
+  to the agent with what to fix) and «Схвалити з правкою…» (edit the text and
+  approve in one step). Quick «Схвалити» stays. Reviews go through the
+  web-only route `POST /api/drafts/review`; agents cannot review drafts.
+- **Status `needs_changes`.** A draft sent back shows «Що виправити: …» and
+  is listed under the filter «Потрібні правки». When the agent changes its
+  text with `draft_update`, it returns to `draft` for review.
+- **For agents.** `drafts_list` filters by `needs_changes`, a sent-back draft
+  carries `review_feedback`, `draft_get` returns `reviews` (action, note and
+  the text it was about), `content_plan_get` counts `drafts_need_changes` and
+  says to revise them first, and `context_get` → `voice_samples.feedback`
+  lists the author's change requests for the persona next to `edits` and
+  `rejected`.
+
+### Upgrading
+
+The migration `20261214_draft_reviews` creates the table `draft_reviews` on
+start. Nothing else to do.
+
+## 5.4.0 — 2026-12-13
+
+X followers per day, without copying the number by hand.
+
+### Added
+
+- **Daily X follower snapshot.** Every X collection (`scraper_run` with
+  platform `twitter` or the persona) reads the profile's followers and
+  following from the profile response X already sends (or from the author of
+  a timeline post) and stores one snapshot per UTC day in `channel_stats`
+  (`subscribers` = followers, new column `following`). A collection that gets
+  no counts keeps its posts and reports "Followers not read".
+- **MCP tool `twitter_profile_stats`.** Followers and following today, per
+  day (`history`) and their change in the window (`followers_change`,
+  `following_change`), filtered by `persona` or `account`. Profiles of
+  isolated personas are returned only with their persona.
+
+### Upgrading
+
+The migration `20261214_channel_stats_following` adds the `following` column
+on start. History starts with the first X collection after the upgrade.
+
+## 5.3.0 — 2026-12-13
+
+Drafts keep every text they had, and the author's edits and rejections teach
+the persona's voice.
+
+### Added
+
+- **Draft revisions.** New table `draft_revisions`: the agent's text, every
+  edit (by the agent through MCP or by the author in the web UI) and the
+  published text. `draft_get` returns them as `revisions` (`author`: `agent`,
+  `author` or `unknown`; `kind`: `created`, `edit`, `published`, `imported`);
+  `drafts_list` and `draft_get` give `revision_count`. The web UI shows
+  "Історія версій" on a draft card.
+- **Rejected with a reason.** `draft_update` accepts `reason` with status
+  `discarded` (stored as `discard_reason`, shown on the card; cleared when the
+  draft is restored).
+- **Voice samples in `context_get`.** With a persona or account the result has
+  `voice_samples`: `edits` (the agent's text → the author's later text, newest
+  first) and `rejected` (discarded drafts with their reason), up to 5 each,
+  only that persona's drafts and, with an account, only its platform. The MCP
+  instructions tell agents to write like the edits.
+
+### Upgrading
+
+The migration `20261213_draft_revisions` runs on start. Existing drafts get
+one revision with their current text and author `unknown`, so they never
+count as the agent's or the author's text. Nothing else to do.
+
+## 5.2.0 — 2026-12-13
+
+Draft and post numbers in the web UI, so "draft #9" from an agent can be found.
+
+### Added
+
+- **`#N` on every draft and post.** The web UI shows the draft `id` (the one
+  `draft_create`, `drafts_list` and `draft_get` use) as a `#N` link on each
+  draft card and in the "Що працює" table, and the post `id` on each post
+  card.
+- **Go to `#N`.** «Контент» → «Чернетки» has a "Перейти до чернетки" field;
+  the address `#drafts/N` opens that draft whatever the filters, and
+  `#posts/N` (or searching `#N` in «Пости») opens that post.
+- `posts_get` accepts `id`: it returns only that post (even a repost or
+  reply); persona, platform and account filters still apply.
+- `draft_create` asks agents to refer to drafts as `#<id>`.
+
+Nothing to do when upgrading.
+
 ## 5.1.1 — 2026-12-06
 
 ### Added

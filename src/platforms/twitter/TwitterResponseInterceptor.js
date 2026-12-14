@@ -1,5 +1,5 @@
 import { print } from '../../shared/utils.js';
-import { parseTwitterGraphqlResponse } from './twitterGraphqlParser.js';
+import { parseTwitterGraphqlResponse, parseTwitterUserCounts } from './twitterGraphqlParser.js';
 
 const TIMELINE_OPERATIONS = new Set([
   // Profile Posts / Replies tabs since October 2026.
@@ -12,6 +12,9 @@ const TIMELINE_OPERATIONS = new Set([
   'SearchTimeline',
   'TweetDetail',
 ]);
+
+// The profile header: followers and following of the scraped account.
+const PROFILE_OPERATIONS = new Set(['UserByScreenName']);
 
 function getOperationName(response) {
   const url = response.url();
@@ -51,8 +54,11 @@ export class TwitterResponseInterceptor {
     this.posts = new Map();
     this.pending = new Set();
     this.diagnostics = new Map();
+    /** @type {{ followers: number, following: number|null, operation: string }|null} */
+    this.profile = null;
     this.handler = response => {
-      if (!isTwitterTimelineResponse(response)) return;
+      const operation = getOperationName(response);
+      if (!TIMELINE_OPERATIONS.has(operation) && !PROFILE_OPERATIONS.has(operation)) return;
 
       const task = this.#consume(response)
         .catch(error => print(`Twitter GraphQL response skipped: ${error.message}`, 'debug'))
@@ -80,6 +86,11 @@ export class TwitterResponseInterceptor {
     return [...this.posts.values()];
   }
 
+  /** Followers and following of the account, or null when no response carried them. */
+  getProfile() {
+    return this.profile ? { followers: this.profile.followers, following: this.profile.following } : null;
+  }
+
   getDiagnostics() {
     return [...this.diagnostics.entries()].map(([operation, diagnostic]) => ({
       operation,
@@ -94,6 +105,8 @@ export class TwitterResponseInterceptor {
 
     const operation = getOperationName(response);
     const payload = await response.json();
+    this.#readProfile(payload, operation);
+    if (PROFILE_OPERATIONS.has(operation)) return;
     const posts = parseTwitterGraphqlResponse(payload, this.username);
     const cursors = new Set();
     collectBottomCursors(payload, cursors);
@@ -111,5 +124,13 @@ export class TwitterResponseInterceptor {
     }
     for (const cursor of cursors) diagnostic.bottomCursors.add(cursor);
     this.diagnostics.set(operation, diagnostic);
+  }
+
+  // The profile response is authoritative; a timeline tweet's author is the
+  // fallback when X serves the header from its cache.
+  #readProfile(payload, operation) {
+    if (this.profile && !PROFILE_OPERATIONS.has(operation)) return;
+    const counts = parseTwitterUserCounts(payload, this.username);
+    if (counts) this.profile = { ...counts, operation };
   }
 }

@@ -291,6 +291,9 @@ Collection behavior:
    incomplete.
 8. Merge and deduplicate collected results by tweet ID before persistence.
 9. Stop early when repeated scrolls load no new post IDs.
+10. Read the profile's followers and following from the `UserByScreenName`
+    response (or, failing that, the author of a timeline tweet) and store a
+    daily snapshot in `channel_stats`; missing counts only add a warning.
 
 The orchestrator chooses scrape depth:
 
@@ -498,12 +501,37 @@ successful collection clears the error.
 #### `drafts`
 
 Posts prepared by the agent (`created_by: ai`) or the author (`user`):
-`persona`, `platform`, `account`, `text`, `status` (`draft`, `approved`,
-`published`, `discarded`), JSON `signal_ids`, `notes`, `published_url`,
+`persona`, `platform`, `account`, `text`, `status` (`draft`, `needs_changes`,
+`approved`, `published`, `discarded`), JSON `signal_ids`, `notes`, `published_url`,
 `published_at`, and `telegram_request_id` linking a Telegram draft to its
 `telegram_outbox` request (`draft-<id>-<text hash>`, so preparing the same text
 twice is idempotent). A sent outbox request marks its draft published; any
-publication marks the draft's signals `used_for_content`.
+publication marks the draft's signals `used_for_content`. `discard_reason`
+holds why the author rejected a draft. `media` is the draft's media plan, a
+JSON list in order of `{ kind (image, screenshot, slide, video), description,
+status (todo, ready), file? }`, validated by `ContentService` (at most 20)
+and returned with `position` and `media_summary`.
+
+#### `draft_revisions`
+
+Every text a draft had, oldest first: `draft_id`, `text`, `author` (`agent` =
+through MCP, `author` = the web UI or a publication, `unknown` = drafts from
+before v5.3.0, imported once with their text at that time), `kind`
+(`created`, `edit`, `published`, `imported`) and `created_at`. A text change
+adds a row only when the text differs. `voiceSamples` (in `ContentService`)
+pairs each draft's latest agent text with the author's later text and lists
+rejected drafts with a reason; `context_get` returns them for one persona as
+`voice_samples`.
+
+#### `draft_reviews`
+
+The author's review decisions from the web UI (`POST /api/drafts/review`,
+`ContentService.reviewDraft`; not an MCP tool, so agents cannot review):
+`draft_id`, `action` (`discard`, `changes`, `approve`), `note`, the `text` the
+review was about and `created_at`. `changes` sets the draft to
+`needs_changes` and its note is the draft's `review_feedback`; an agent text
+change moves it back to `draft`. `approve` may replace the text first (an
+`author` revision). `voiceSamples` lists `changes` notes as `feedback`.
 
 `drafts.post_id` links a published draft to its collected post. After every
 collection run (and when drafts are read) `linkPublishedDrafts` reduces the
@@ -511,6 +539,38 @@ published URL to the collector's `platform_id` (X status id, Telegram
 `channel:id`, LinkedIn share/ugcPost id) and fills `post_id`.
 `content_performance_get` scores posts as likes + 2·reposts + replies and
 compares each draft with the median of the same account in the window.
+
+#### `channel_stats` and `invite_link_stats`
+
+Daily audience snapshots, one row per account and UTC day (a later run that
+day replaces it). Telegram stores `subscribers` and the joins of each invite
+link (`invite_link_stats`); X stores followers in `subscribers` and the
+accounts it follows in `following`. Read by `telegram_channel_stats` and
+`twitter_profile_stats`.
+
+#### `profile_metrics`
+
+Profile numbers entered by hand from the platform's own dashboard (LinkedIn
+gives no API for them): `search_appearances`, `profile_views`,
+`post_impressions`, `followers`, `connections`, an optional `note`. One row
+per account and day; every number is optional and a second entry for the
+same day changes only the numbers given (`COALESCE`). Written by
+`linkedin_profile_metrics_record` (ContentService), read by
+`linkedin_profile_stats`.
+
+#### `post_metric_snapshots` and `post_metric_demographics`
+
+Post analytics entered by hand from the platform's analytics page (LinkedIn
+Post analytics), keyed by the published draft rather than a post URL. Every
+entry is a new snapshot (`captured_at`, impressions, members reached,
+`out_of_network_pct`, reactions, comments, reposts, saves, sends, profile
+viewers, followers gained, document page views, note); nothing is
+overwritten. `post_metric_demographics` holds the free "top demographics"
+pairs of a snapshot (`dimension`, `value`, `percent`, in LinkedIn's order).
+`drafts.post_format`, `test_variable` and `test_value` describe the post and
+what it tests. Written by `post_analytics_record`, read by
+`post_analytics_get` and `content_performance_get` (`analytics`,
+`analytics_by_format`, `analytics_by_test`).
 
 #### `source_state`
 

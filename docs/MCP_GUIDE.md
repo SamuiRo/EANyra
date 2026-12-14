@@ -100,6 +100,48 @@ LinkedIn публікуєте ви самі: кнопка відкриває о�
 використаними. Telegram: `draft_prepare_telegram` → підтвердження →
 `telegram_post_publish`. Ідеї з розмови зберігаються через `signal_add`.
 
+Номер чернетки — її `id` з `draft_create` / `drafts_list`. Вебінтерфейс
+показує його на кожній картці як `#N`; поле «Перейти до чернетки» або адреса
+`http://localhost:4450/#drafts/N` відкриває саме її. Тому агент називає
+чернетки «#N». Так само пости: `#N` на картці у вкладці «Пости», пошук `#N` або
+`#posts/N`, а в MCP — `posts_get({"id": N})`.
+
+Кожен текст чернетки зберігається як ревізія (`draft_get` → `revisions`):
+текст агента, кожна ваша правка у вебінтерфейсі, опублікований текст. Історію
+видно на картці чернетки («Історія версій»). Коли ви відхиляєте чернетку й
+кажете чому, агент передає це в `draft_update({"id": N, "status": "discarded",
+"reason": "…"})`. Ці правки й причини повертаються в `context_get` як зразки
+голосу персони.
+
+На картці чернетки є три дії рецензії, кожна з полем для тексту:
+
+- **Відхилити…** — статус `discarded` і причина (`discard_reason`), яка стає
+  антиприкладом голосу;
+- **Потрібні правки…** — статус `needs_changes` і що виправити
+  (`review_feedback`). Агент бачить такі чернетки в `drafts_list({"status":
+  "needs_changes"})` і в `content_plan_get` (`drafts_need_changes`), а коли
+  змінює текст через `draft_update`, чернетка знову чекає на рецензію;
+- **Схвалити з правкою…** — ви правите текст і схвалюєте; пара «текст агента →
+  ваш текст» стає зразком голосу.
+
+Візуал поста агент планує в `media` чернетки, а не в `notes`: упорядкований
+список картинок, скрінів або слайдів PDF-каруселі, для кожного — що на ньому,
+статус (`todo` / `ready`) і, коли з'явиться, файл:
+
+```text
+draft_create({"platform":"linkedin","account":"linkedin/example_brand","text":"…",
+  "media":[{"kind":"slide","description":"Обкладинка: 5 уроків"},
+           {"kind":"slide","description":"Урок 1: …"}]})
+```
+
+`draft_update` з `media` замінює весь список (щоб позначити слайд готовим або
+додати файл, передайте список повністю). На картці чернетки видно «Медіа ·
+1/3 готово · карусель»; там можна відмітити готовність і редагувати план.
+
+Усі рецензії видно в `draft_get` → `reviews`, а прохання про правки —
+у `context_get` → `voice_samples.feedback`. Рецензувати може лише автор
+у вебінтерфейсі, агент — ні.
+
 Після наступного збору опубліковані чернетки автоматично прив'язуються до
 зібраних постів; `content_performance_get` показує, які чернетки та які типи
 матеріалу дали більше реакцій, ніж типовий пост акаунта.
@@ -147,6 +189,61 @@ telegram_channel_stats({"account":"telegram/example_channel","link_title":"examp
 Відповідь: `subscribers`, `subscribers_change` за вікно, `history` по днях і
 `invite_links` з `joins` (накопичено), `joins_in_window`, `requested` та
 історією. Канали ізольованих персон повертаються лише з їхньою персоною.
+
+### Підписники X
+
+Кожен збір X (`scraper_run` з `platform: twitter` або з персоною) зберігає
+денний знімок профілю: followers і following. Читання:
+
+```text
+twitter_profile_stats({"persona":"example-brand","days":7})
+twitter_profile_stats({"account":"twitter/example_brand"})
+```
+
+Відповідь: `followers`, `following`, `as_of`, `followers_change` і
+`following_change` за вікно та `history` по днях. Профілі ізольованих персон
+повертаються лише з їхньою персоною. Історія починається з першого збору
+після v5.4.0.
+
+### Показники профілю LinkedIn
+
+LinkedIn не віддає цифри панелі профілю, тож автор вносить їх вручну —
+у веб-UI («Контент» → «LinkedIn: показники профілю») або через агента:
+
+```text
+linkedin_profile_metrics_record({"account":"linkedin/example_name","day":"2026-12-14","search_appearances":55,"profile_views":12,"post_impressions":340,"followers":104,"connections":300})
+linkedin_profile_metrics_record({"profile_views":14,"note":"after the carousel post"})
+linkedin_profile_stats({"persona":"example-brand","days":90})
+```
+
+Один запис на акаунт і день; повторний запис того самого дня змінює лише
+передані цифри. `account` можна не вказувати, якщо LinkedIn-акаунт один.
+Агент вносить тільки цифри, які дав автор. `linkedin_profile_stats`
+повертає `latest` (останнє значення кожної цифри з днем), `change` (останній
+мінус перший запис у вікні) і `history`. Профілі ізольованих персон —
+лише з їхньою персоною.
+
+### Статистика постів LinkedIn
+
+Цифри з LinkedIn → Post analytics вносяться знімками: кожен виклик додає
+новий знімок з часом, коли цифри зчитано, тож той самий пост вносять через
+12 годин і через 7 днів. Потрібен лише `draft_id`; неопублікована чернетка
+позначається опублікованою (URL необовʼязковий).
+
+```text
+post_analytics_record({"draft_id":8,"captured_at":"2026-12-13T21:00:00+02:00","published_at":"2026-12-13T09:05:00+02:00","format":"document","test_variable":"hashtags","test_value":"none","impressions":54,"members_reached":36,"out_of_network_pct":85,"reactions":8,"comments":0,"followers_gained":1,"demographics":[{"dimension":"seniority","value":"Senior","percent":31}]})
+post_analytics_get({"draft_id":8})
+content_performance_get({"platform":"linkedin","days":30})
+```
+
+`post_analytics_get` повертає всі знімки з `age_hours` після публікації,
+`engagement` (реакції + коментарі + репости + збереження + надсилання),
+`engagement_rate` (до показів), демографію і `change` від першого до
+останнього знімка. `content_performance_get` показує останній знімок кожного
+поста в `analytics` і порівнює пости в `analytics_by_format` та
+`analytics_by_test` (за `test_variable` → `test_value`). Порівнюйте пости
+однакового віку. У веб-UI — «Статистика поста» на картці опублікованої
+чернетки.
 
 ## Кілька джерел
 
@@ -221,7 +318,10 @@ Twitter використовує той самий workflow `scraper_run` → `s
    `scraper_run({"persona":"my-brand"})` збирає всі акаунти персони на всіх
    платформах (з `platform` — лише одну), далі `scraper_job_get`.
 4. `context_get({"persona":"my-brand"})` — голос, біо, правила платформ і
-   проєкти саме цієї персони поверх глобальних файлів.
+   проєкти саме цієї персони поверх глобальних файлів, а також `voice_samples`:
+   ваші правки чернеток агента (`agent_text` → `author_text`), відхилені
+   чернетки з причиною (`reason`) і прохання про правки (`feedback`). Лише цієї
+   персони; з `account` — лише його платформи.
 5. `posts_get({"persona":"my-brand","type":"sample"})` — приклади стилю лише цієї
    персони; `signals_get({"persona":"my-brand"})` — свіжий матеріал.
 6. Окремий текст для кожної платформи персони за `platforms.<platform>`.

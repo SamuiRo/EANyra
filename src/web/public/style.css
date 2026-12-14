@@ -1,5 +1,5 @@
 :root {
-  --bg: #f6f7f9;
+  --bg: #eceef2;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
   --text: #16181d;
@@ -14,6 +14,8 @@
   --err: #b42318;
   --err-bg: #fde8e7;
   --info-bg: #e9e8fd;
+  /* An object inside a section (a draft, a post): one tone off the section. */
+  --inset: #f1f3f6;
   --radius: 10px;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
   color-scheme: light;
@@ -36,6 +38,7 @@
     --err: #ff7a6e;
     --err-bg: #3a1513;
     --info-bg: #25234a;
+    --inset: #21252e;
     --shadow: none;
     color-scheme: dark;
   }
@@ -51,7 +54,8 @@ body {
 [hidden] { display: none !important; }
 h1, h2, h3 { margin: 0 0 8px; line-height: 1.25; }
 h1 { font-size: 22px; }
-h2 { font-size: 17px; }
+/* A section title is the top of the page's hierarchy. */
+h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
 h3 { font-size: 15px; }
 a { color: var(--accent); }
 .muted { color: var(--muted); }
@@ -100,6 +104,13 @@ textarea { width: 100%; min-height: 180px; resize: vertical; }
   box-shadow: var(--shadow);
   padding: 16px;
 }
+/* A section is a panel by its fill, not its outline. */
+.view > .card { border-color: transparent; padding: 20px; }
+/* An object inside a section (a draft, a post, a persona) is a filled tile:
+   a different tone, no frame of its own. */
+.card .card { background: var(--inset); border: 0; box-shadow: none; border-radius: 8px; padding: 14px 16px; }
+.card .card button:not(.primary):not(.danger), .card .card .linkbutton,
+.card .card input, .card .card select, .card .card textarea { background: var(--surface); }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .login-card { width: min(380px, 100%); display: grid; gap: 12px; }
 .field { display: grid; gap: 4px; }
@@ -116,7 +127,7 @@ textarea { width: 100%; min-height: 180px; resize: vertical; }
 .tabs { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
 .tabs button { border: 0; background: transparent; white-space: nowrap; }
 .tabs button.active { background: var(--info-bg); color: var(--accent); font-weight: 600; }
-.view { max-width: min(1800px, 100%); margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.view { max-width: min(1800px, 100%); margin: 0 auto; padding: 20px 16px; display: grid; gap: 20px; }
 
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
@@ -127,6 +138,13 @@ textarea { width: 100%; min-height: 180px; resize: vertical; }
 .filters label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
 
 .stat { font-size: 24px; font-weight: 700; }
+.profile-metrics { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.post-analytics { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
+.analytics-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.stat-small { font-size: 18px; font-weight: 700; }
+.stat-small .muted { font-size: 12px; font-weight: 400; margin-left: 4px; }
+.filters input[type="number"] { width: 9em; }
+.filters .profile-note { flex: 1 1 14em; }
 .badge {
   display: inline-block; padding: 1px 8px; border-radius: 999px;
   font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--muted);
@@ -146,8 +164,35 @@ tr.clickable:hover td { background: var(--surface-2); }
 .post { display: grid; gap: 6px; }
 .post-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .empty { color: var(--muted); padding: 24px; text-align: center; }
-.draft-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.draft-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-top: 4px; }
+.draft { gap: 8px; }
+.draft-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.draft-head .item-id { font-size: 16px; }
+.draft-target { font-weight: 600; }
+.draft-text { font-size: 15px; line-height: 1.55; max-width: 75ch; }
+/* Wide screens: the post on the left, the agent's notes beside it instead of below. */
+.draft-side { font-size: 13px; color: var(--muted); align-content: start; }
+.draft-side > strong, .draft-notes > strong { color: var(--text); }
+.note-section > summary { font-weight: 600; color: var(--text); }
+.note-section[open] > summary { margin-bottom: 6px; }
+@media (min-width: 1100px) {
+  .draft.has-side {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+    grid-template-areas: "head head" "main meta" "main side" "actions actions";
+    grid-template-rows: auto auto 1fr auto;
+    column-gap: 28px;
+  }
+  .draft.has-side > .draft-head { grid-area: head; }
+  .draft.has-side > .draft-meta { grid-area: meta; }
+  .draft.has-side > .draft-main { grid-area: main; align-content: start; }
+  .draft.has-side > .draft-side { grid-area: side; }
+  .draft.has-side > .draft-actions { grid-area: actions; }
+}
 .draft textarea { min-height: 140px; }
+.draft textarea.review-note { min-height: 70px; }
+.review, .media-plan { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
+.media-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.draft textarea.media-description { min-height: 56px; }
 .counter.over { color: var(--err); font-weight: 600; }
 .plan-due { display: grid; gap: 6px; }
 .context-layout { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -176,3 +221,8 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
   .tabs { order: 3; flex-basis: 100%; }
   .view { padding: 12px; }
 }
+.item-id { color: var(--accent); font-size: 13px; font-weight: 700; text-decoration: none; }
+.item-id:hover { text-decoration: underline; }
+.revisions summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.revision { background: var(--surface); border-radius: 6px; padding: 8px 12px; margin-top: 8px; }
+.warn { color: var(--warn); }

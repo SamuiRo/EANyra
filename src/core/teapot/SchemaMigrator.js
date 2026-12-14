@@ -196,6 +196,120 @@ const migrations = [
       }, transaction);
     },
   },
+  {
+    name: '20261213_draft_revisions',
+    async up({ queryInterface, transaction }) {
+      // Every text a draft had: the agent's, each edit of the author, the published one.
+      await createTableIfMissing(queryInterface, 'draft_revisions', {
+        id:         { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:   { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        text:       { type: DataTypes.TEXT, allowNull: false },
+        author:     { type: DataTypes.STRING(16), allowNull: false },
+        kind:       { type: DataTypes.STRING(16), allowNull: false },
+        created_at: { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'draft_revisions', 'draft_revisions_draft_id', ['draft_id'], transaction);
+      // Why the author rejected a draft: an anti-example of the persona's voice.
+      await addColumnIfMissing(queryInterface, 'drafts', 'discard_reason', { type: DataTypes.TEXT, allowNull: true }, transaction);
+      // Drafts written before revisions existed keep their current text, author unknown.
+      await queryInterface.sequelize.query(`
+        INSERT INTO draft_revisions (draft_id, text, author, kind, created_at)
+        SELECT d.id, d.text, 'unknown', 'imported', d.updated_at FROM drafts d
+        WHERE NOT EXISTS (SELECT 1 FROM draft_revisions r WHERE r.draft_id = d.id)`, { transaction });
+    },
+  },
+  {
+    name: '20261214_channel_stats_following',
+    async up({ queryInterface, transaction }) {
+      // X profiles share the daily audience snapshot: followers go to
+      // `subscribers`, the accounts the profile follows to `following`.
+      await addColumnIfMissing(queryInterface, 'channel_stats', 'following', { type: DataTypes.INTEGER, allowNull: true }, transaction);
+    },
+  },
+  {
+    name: '20261214_draft_reviews',
+    async up({ queryInterface, transaction }) {
+      // The author's review of a draft: discard (with the reason), ask for
+      // changes (what to fix) or approve (possibly after an edit). `text` is
+      // the draft text the review was about.
+      await createTableIfMissing(queryInterface, 'draft_reviews', {
+        id:         { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:   { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        action:     { type: DataTypes.STRING(16), allowNull: false },
+        note:       { type: DataTypes.TEXT, allowNull: true },
+        text:       { type: DataTypes.TEXT, allowNull: false },
+        created_at: { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'draft_reviews', 'draft_reviews_draft_id', ['draft_id'], transaction);
+    },
+  },
+  {
+    name: '20261214_draft_media',
+    async up({ queryInterface, transaction }) {
+      // The media plan of a draft: an ordered JSON list of images, screenshots
+      // and carousel slides, each with what it shows and whether it is ready.
+      await addColumnIfMissing(queryInterface, 'drafts', 'media', { type: DataTypes.TEXT, allowNull: true }, transaction);
+    },
+  },
+  {
+    name: '20261214_profile_metrics',
+    async up({ queryInterface, transaction }) {
+      // Profile numbers entered by hand from the platform's dashboard
+      // (LinkedIn search appearances, profile viewers…), one row per account
+      // and day. Every number is optional: a day may hold only some of them.
+      await createTableIfMissing(queryInterface, 'profile_metrics', {
+        account_id:         { type: DataTypes.INTEGER, allowNull: false, primaryKey: true, references: { model: 'accounts', key: 'id' }, onDelete: 'CASCADE' },
+        day:                { type: DataTypes.STRING(10), allowNull: false, primaryKey: true },
+        search_appearances: { type: DataTypes.INTEGER, allowNull: true },
+        profile_views:      { type: DataTypes.INTEGER, allowNull: true },
+        post_impressions:   { type: DataTypes.INTEGER, allowNull: true },
+        followers:          { type: DataTypes.INTEGER, allowNull: true },
+        connections:        { type: DataTypes.INTEGER, allowNull: true },
+        note:               { type: DataTypes.TEXT, allowNull: true },
+        recorded_at:        { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+    },
+  },
+  {
+    name: '20261214_post_analytics',
+    async up({ queryInterface, transaction }) {
+      // Post analytics entered by hand (LinkedIn → Post analytics). Every
+      // entry is a new snapshot of a published draft with the time it was
+      // read; nothing is overwritten, so growth over time stays visible.
+      const count = { type: DataTypes.INTEGER, allowNull: true };
+      await createTableIfMissing(queryInterface, 'post_metric_snapshots', {
+        id:                  { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:            { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        captured_at:         { type: DataTypes.DATE, allowNull: false },
+        impressions:         count,
+        members_reached:     count,
+        out_of_network_pct:  { type: DataTypes.FLOAT, allowNull: true },
+        reactions:           count,
+        comments:            count,
+        reposts:             count,
+        saves:               count,
+        sends:               count,
+        profile_viewers:     count,
+        followers_gained:    count,
+        document_page_views: count,
+        note:                { type: DataTypes.TEXT, allowNull: true },
+        created_at:          { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'post_metric_snapshots', 'post_metric_snapshots_draft', ['draft_id', 'captured_at'], transaction);
+      // "Top demographics": free pairs dimension → value → percent, per snapshot.
+      await createTableIfMissing(queryInterface, 'post_metric_demographics', {
+        snapshot_id: { type: DataTypes.INTEGER, allowNull: false, primaryKey: true, references: { model: 'post_metric_snapshots', key: 'id' }, onDelete: 'CASCADE' },
+        position:    { type: DataTypes.INTEGER, allowNull: false, primaryKey: true },
+        dimension:   { type: DataTypes.STRING(80), allowNull: false },
+        value:       { type: DataTypes.STRING(200), allowNull: false },
+        percent:     { type: DataTypes.FLOAT, allowNull: true },
+      }, transaction);
+      // What the post was and what it tested, so posts can be compared by one variable.
+      await addColumnIfMissing(queryInterface, 'drafts', 'post_format', { type: DataTypes.STRING(16), allowNull: true }, transaction);
+      await addColumnIfMissing(queryInterface, 'drafts', 'test_variable', { type: DataTypes.STRING(80), allowNull: true }, transaction);
+      await addColumnIfMissing(queryInterface, 'drafts', 'test_value', { type: DataTypes.STRING(200), allowNull: true }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

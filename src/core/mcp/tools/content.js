@@ -6,8 +6,12 @@ import { PLATFORM_CATALOG, MANUAL_METRICS_PLATFORMS } from '../../../platforms/c
 import * as mcpDb from '../db.js';
 import { loadPersonas } from '../personas.js';
 import { loadGlobalContext } from '../context.js';
-import { ContentService, DRAFT_STATUSES } from '../../services/ContentService.js';
+import { ContentService, DRAFT_STATUSES, MEDIA_KINDS, MEDIA_STATUSES } from '../../services/ContentService.js';
 import { mcpExecutor } from '../../services/sql.js';
+import { PROFILE_METRICS, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
+import {
+  POST_ANALYTICS_COUNTS, POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK, POST_FORMATS, MAX_DEMOGRAPHICS,
+} from '../../teapot/repositories/PostAnalyticsRepository.js';
 
 /**
  * src/core/mcp/tools/content.js
@@ -19,6 +23,21 @@ import { mcpExecutor } from '../../services/sql.js';
  *   draft_prepare_telegram — turn a Telegram draft into a publishable request
  *   draft_mark_published   — record a post the author published (X, LinkedIn)
  */
+
+/** The media plan of a draft, shared by draft_create and draft_update. */
+const MEDIA_PLAN = {
+  type: 'array',
+  description: 'Media plan, in order (first = first image or carousel slide). Replaces the whole list; [] clears it.',
+  items: {
+    type: 'object', required: ['description'],
+    properties: {
+      kind: { type: 'string', enum: MEDIA_KINDS, description: 'image, screenshot, slide (a page of a PDF carousel) or video. Default image.' },
+      description: { type: 'string', minLength: 1, maxLength: 2000, description: 'What it shows (and the text on a slide).' },
+      status: { type: 'string', enum: MEDIA_STATUSES, description: 'todo (still to make, default) or ready.' },
+      file: { type: 'string', maxLength: 1000, description: 'File path or URL once it exists.' },
+    },
+  },
+};
 
 const PUBLISHING_PLATFORMS = Object.values(PLATFORM_CATALOG).filter(p => p.output === 'posts').map(p => p.id);
 
@@ -97,7 +116,9 @@ export function buildContentTools({ publications, content = createContentService
         'signal_ids of the signals the post is based on: they are marked used once it is published. ' +
         'Creating a draft never publishes anything. X and LinkedIn drafts are always published by the ' +
         'author manually; Telegram drafts can be published with draft_prepare_telegram + telegram_post_publish ' +
-        'after approval. Write one draft per platform version.',
+        'after approval. Write one draft per platform version. Refer to a draft as #<id> when talking to ' +
+        'the author: the web UI shows that number on every draft and opens it at #drafts/<id>. Plan the visuals ' +
+        'in media (ordered images, screenshots or carousel slides, each with what it shows), not in notes.',
       inputSchema: {
         type: 'object', required: ['platform', 'text'],
         properties: {
@@ -106,7 +127,8 @@ export function buildContentTools({ publications, content = createContentService
           persona: { type: 'string', minLength: 1, description: 'Persona slug when no single account is chosen yet.' },
           text: { type: 'string', minLength: 1, maxLength: 20000, description: 'Exact post text.' },
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Source signals used for this post.' },
-          notes: { type: 'string', maxLength: 4000, description: 'Rationale, alternatives, hashtags or media to attach.' },
+          notes: { type: 'string', maxLength: 4000, description: 'Rationale, alternatives or hashtags.' },
+          media: MEDIA_PLAN,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -114,7 +136,9 @@ export function buildContentTools({ publications, content = createContentService
     },
     {
       name: 'drafts_list',
-      description: 'List drafts, newest and approved first. Filter by status (draft, approved, published, discarded), persona, platform or account. Check this before writing so you do not duplicate a waiting draft.',
+      description: 'List drafts, newest and approved first. Filter by status (draft, needs_changes, approved, published, discarded), persona, platform or account. ' +
+        'Check this before writing so you do not duplicate a waiting draft. needs_changes: the author sent the draft back; ' +
+        'review_feedback says what to fix: revise it with draft_update first.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -130,14 +154,22 @@ export function buildContentTools({ publications, content = createContentService
     },
     {
       name: 'draft_get',
-      description: 'Read one draft with its source signals and Telegram delivery state.',
+      description: 'Read one draft with its source signals, Telegram delivery state, discard_reason, revisions ' +
+        '(every text it had, oldest first: author "agent" = written through MCP, "author" = edited or published by ' +
+        'the author, "unknown" = before revisions were kept) and reviews (the author\'s decisions in the web UI, oldest ' +
+        'first: action discard / changes / approve, note, and the text they were about) and the media plan ' +
+        '(media: position, kind, description, status todo/ready, file; media_summary).',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),
     },
     {
       name: 'draft_update',
-      description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. Published drafts cannot change.',
+      description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. ' +
+        'Changing the text of a needs_changes draft sends it back to the author as draft. ' +
+        'media replaces the whole media plan (to mark one item ready or attach its file, send the full list back). ' +
+        'Every text change is kept as a revision (draft_get). With status "discarded", pass reason when the author said ' +
+        'why the draft does not work: context_get returns it as an anti-example of the persona\'s voice. Published drafts cannot change.',
       inputSchema: {
         type: 'object', required: ['id'],
         properties: {
@@ -146,10 +178,12 @@ export function buildContentTools({ publications, content = createContentService
           notes: { type: 'string', maxLength: 4000 },
           status: { type: 'string', enum: ['draft', 'approved', 'discarded'] },
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
+          reason: { type: 'string', maxLength: 2000, description: 'Why the author rejected it (with status "discarded"), in their words.' },
+          media: MEDIA_PLAN,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      handler: ({ id: draftId, ...changes }) => content.updateDraft(draftId, changes),
+      handler: ({ id: draftId, ...changes }, scope) => content.updateDraft(draftId, changes, scope),
     },
     {
       name: 'draft_mark_published',
@@ -171,7 +205,7 @@ export function buildContentTools({ publications, content = createContentService
         'account, the post URL and the counts the author reads in the app (likes, reposts, replies, views); ' +
         'recording the same URL again updates them. With draft_id the draft is marked published and linked, ' +
         'so content_performance_get and content_plan_get count the post. Only enter numbers the author gave or ' +
-        'confirmed; never estimate them.',
+        'confirmed; never estimate them. For LinkedIn Post analytics use post_analytics_record.',
       inputSchema: {
         type: 'object', required: ['platform', 'account', 'url'],
         properties: {
@@ -190,6 +224,77 @@ export function buildContentTools({ publications, content = createContentService
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       handler: args => content.recordPostMetrics(args),
+    },
+    {
+      name: 'post_analytics_record',
+      description:
+        'Save a snapshot of a published post\'s analytics as the author reads it on the platform (LinkedIn → Post ' +
+        'analytics): impressions, members reached, out-of-network share, reactions, comments, reposts, saves, sends, ' +
+        'profile viewers and followers from the post, document page views, and the "top demographics" pairs. Every ' +
+        'call adds a new snapshot with captured_at (when the numbers were read; default now), so enter the same post ' +
+        'again after 12 hours and after 7 days instead of overwriting. Only draft_id is needed: a draft not yet ' +
+        'published is marked published (url optional). Optionally set the exact publish time, the post format and ' +
+        'what the post tests (test_variable, test_value), so content_performance_get can compare posts by one ' +
+        'variable. Only enter numbers the author gave or confirmed; never estimate them.',
+      inputSchema: {
+        type: 'object', required: ['draft_id'],
+        properties: {
+          draft_id: id,
+          captured_at: { type: 'string', description: 'When the numbers were read, ISO date-time; default now.' },
+          ...Object.fromEntries(POST_ANALYTICS_COUNT_KEYS.map(key => [key, { type: 'integer', minimum: 0, description: POST_ANALYTICS_COUNTS[key] }])),
+          [OUT_OF_NETWORK]: { type: 'number', minimum: 0, maximum: 100, description: 'Share of impressions from outside the network, percent (85 for 85%).' },
+          demographics: {
+            type: 'array', maxItems: MAX_DEMOGRAPHICS, description: 'Top demographics as LinkedIn lists them.',
+            items: {
+              type: 'object', required: ['dimension', 'value'],
+              properties: {
+                dimension: { type: 'string', minLength: 1, maxLength: 80, description: 'e.g. seniority, company_size, industry, job_title, location, company.' },
+                value: { type: 'string', minLength: 1, maxLength: 200, description: 'e.g. Senior, 2-10 employees, IT Services.' },
+                percent: { type: 'number', minimum: 0, maximum: 100 },
+              },
+            },
+          },
+          url: { type: 'string', description: 'Public URL of the post; optional.' },
+          published_at: { type: 'string', description: 'Exact publish time, ISO date-time with offset; replaces the time the draft was marked published.' },
+          format: { type: 'string', enum: POST_FORMATS, description: 'What kind of post it is (document = PDF carousel).' },
+          test_variable: { type: 'string', maxLength: 80, description: 'What this post tests, e.g. "hashtags", "posting_time", "slide_text_size".' },
+          test_value: { type: 'string', maxLength: 200, description: 'This post\'s value of the tested variable, e.g. "none", "Tue 09:00", "large".' },
+          note: { type: 'string', maxLength: 2000 },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      handler: args => content.recordPostAnalytics(args),
+    },
+    {
+      name: 'post_analytics_get',
+      description:
+        'Every hand-entered analytics snapshot of one draft\'s post, oldest first, with age_hours after publishing, ' +
+        'engagement rate, demographics, and the change from the first to the last snapshot. Also the publish weekday ' +
+        'and hour (author\'s local time), the post format and what it tests.',
+      inputSchema: { type: 'object', required: ['draft_id'], properties: { draft_id: id } },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      handler: ({ draft_id }) => content.postAnalytics(draft_id),
+    },
+    {
+      name: 'linkedin_profile_metrics_record',
+      description:
+        'Enter the LinkedIn profile numbers the author reads on their profile dashboard for one day: search ' +
+        'appearances (past 7 days), profile viewers (past 90 days), post impressions (past 7 days), followers, ' +
+        'connections. LinkedIn does not give these to EANyra, so they are entered by hand; linkedin_profile_stats ' +
+        'returns the history. Entering the same day again changes only the numbers given. Only enter numbers the ' +
+        'author gave or confirmed; never estimate them.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          account: { type: 'string', minLength: 1, description: 'Configured LinkedIn account, e.g. "linkedin/example_name"; may be omitted when there is only one.' },
+          persona: { type: 'string', minLength: 1, description: 'Optional; must be the account\'s persona. Required for personas that must be named.' },
+          day: { type: 'string', description: 'The day the numbers were read, YYYY-MM-DD; default today.' },
+          ...Object.fromEntries(PROFILE_METRIC_KEYS.map(key => [key, { type: 'integer', minimum: 0, description: PROFILE_METRICS[key] }])),
+          note: { type: 'string', maxLength: 2000, description: 'Optional context, e.g. "after the carousel post".' },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      handler: (args, scope) => content.recordProfileMetrics(args, scope),
     },
     {
       name: 'draft_prepare_telegram',

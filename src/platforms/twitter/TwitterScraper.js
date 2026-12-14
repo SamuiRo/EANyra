@@ -106,6 +106,8 @@ export class TwitterScraper {
   constructor(page, postsTarget = SCRAPER.postsPerAccount) {
     this.page        = page;
     this.postsTarget = postsTarget;
+    /** Followers and following read during the last scrapeAccount(), or null. */
+    this.profile     = null;
   }
 
   /**
@@ -115,6 +117,7 @@ export class TwitterScraper {
    * @returns {Promise<import('../../core/teapot/repositories/PostRepository.js').RawPost[]>}
    */
   async scrapeAccount(username) {
+    this.profile = null;
     const interceptor = new TwitterResponseInterceptor(this.page, username);
     interceptor.start();
 
@@ -151,6 +154,7 @@ export class TwitterScraper {
         'warning',
       );
       await interceptor.stop();
+      this.profile = interceptor.getProfile();
       return interceptor.getPosts().slice(0, this.postsTarget);
     }
 
@@ -177,6 +181,7 @@ export class TwitterScraper {
       await this.#discoverConversations(collected, interceptor);
     }
     await interceptor.stop();
+    this.profile = interceptor.getProfile();
     const networkPosts = interceptor.getPosts();
     const posts = mergePosts([...collected.values()], networkPosts)
       .sort((a, b) => (b.posted_at?.getTime?.() ?? 0) - (a.posted_at?.getTime?.() ?? 0))

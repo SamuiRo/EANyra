@@ -6,6 +6,7 @@ import { isAuthoredBy } from '../src/platforms/twitter/TwitterScraper.js';
 import {
   parseGraphqlTweet,
   parseTwitterGraphqlResponse,
+  parseTwitterUserCounts,
 } from '../src/platforms/twitter/twitterGraphqlParser.js';
 import {
   isTwitterTimelineResponse,
@@ -182,4 +183,49 @@ test('DOM fallback keeps only status links written by the scraped profile', () =
   assert.equal(isAuthoredBy('/example_two/status/456', 'example'), false);
   assert.equal(isAuthoredBy('/example', 'example'), false);
   assert.equal(isAuthoredBy(null, 'example'), false);
+});
+
+// A user object as X sends it: screen_name in legacy (older) or core (since 2025).
+function userResult(screenName, followers, following, { newSchema = false } = {}) {
+  return {
+    __typename: 'User',
+    ...(newSchema ? { core: { screen_name: screenName } } : {}),
+    legacy: { ...(newSchema ? {} : { screen_name: screenName }), followers_count: followers, friends_count: following },
+  };
+}
+
+test('profile counts are read for the scraped user only, in both X user schemas', () => {
+  const profile = { data: { user: { result: userResult('Example', 1200, 300) } } };
+  assert.deepEqual(parseTwitterUserCounts(profile, 'example'), { followers: 1200, following: 300 });
+  const newer = { data: { user: { result: userResult('example', 5, 7, { newSchema: true }) } } };
+  assert.deepEqual(parseTwitterUserCounts(newer, 'EXAMPLE'), { followers: 5, following: 7 });
+  // The author of a timeline tweet carries the counts too; other users are ignored.
+  const timeline = { data: { items: [
+    { core: { user_results: { result: userResult('example_other', 99, 1) } } },
+    { core: { user_results: { result: userResult('example', 41, 8) } } },
+  ] } };
+  assert.deepEqual(parseTwitterUserCounts(timeline, 'example'), { followers: 41, following: 8 });
+  assert.equal(parseTwitterUserCounts({ data: { user: { result: userResult('example_other', 1, 1) } } }, 'example'), null);
+  assert.equal(parseTwitterUserCounts({}, 'example'), null);
+});
+
+test('interceptor keeps the profile counts; the profile response wins over a timeline author', async () => {
+  const page = new EventEmitter();
+  const interceptor = new TwitterResponseInterceptor(page, 'example');
+  const respond = (operation, payload) => page.emit('response', {
+    url: () => `https://x.com/i/api/graphql/query-id/${operation}?variables=x`,
+    ok: () => true,
+    json: async () => payload,
+  });
+  interceptor.start();
+  respond('UserTweets', { data: { timeline: { core: { user_results: { result: userResult('example', 40, 8) } } } } });
+  await interceptor.drain();
+  assert.deepEqual(interceptor.getProfile(), { followers: 40, following: 8 });
+  respond('UserByScreenName', { data: { user: { result: userResult('example', 42, 9) } } });
+  await interceptor.drain();
+  respond('UserTweets', { data: { timeline: { core: { user_results: { result: userResult('example', 40, 8) } } } } });
+  await interceptor.stop();
+  assert.deepEqual(interceptor.getProfile(), { followers: 42, following: 9 });
+  // The profile response is not a timeline: no diagnostics entry, no posts.
+  assert.deepEqual(interceptor.getDiagnostics().map(entry => entry.operation), ['UserTweets']);
 });

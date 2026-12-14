@@ -1,6 +1,7 @@
 import * as mcpDb from '../db.js';
 import { mcpExecutor } from '../../services/sql.js';
 import { ChannelStatsRepository, utcDay } from '../../teapot/repositories/ChannelStatsRepository.js';
+import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
 import { personaIndex, personaProperty, personaScopeCondition } from '../personas.js';
 
 /**
@@ -9,13 +10,105 @@ import { personaIndex, personaProperty, personaScopeCondition } from '../persona
  * telegram_channel_stats — subscriber history of Telegram channels and the
  * joins counted on each named invite link, from the daily snapshots that
  * every Telegram collection (scraper_run platform telegram) stores.
+ * twitter_profile_stats — followers and following of X profiles per day,
+ * from the snapshot every X collection (scraper_run platform twitter) stores.
+ * linkedin_profile_stats — LinkedIn profile numbers the author entered by
+ * hand (linkedin_profile_metrics_record), with history and change.
  */
 
 const MS_PER_DAY = 86_400_000;
 
 export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
   const stats = new ChannelStatsRepository(db);
+  const profileMetrics = new ProfileMetricsRepository(db);
   return [{
+    name: 'linkedin_profile_stats',
+    description:
+      'LinkedIn profile numbers over time: search appearances (past 7 days, the main LinkedIn goal), profile ' +
+      'viewers (past 90 days), post impressions (past 7 days), followers and connections. They are entered by ' +
+      'hand (linkedin_profile_metrics_record), so each number shows the day it was last entered; change is the ' +
+      'last minus the first entry inside the window. Without persona, profiles of personas that must be named ' +
+      'are not returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        persona: personaProperty,
+        account: { type: 'string', minLength: 1, description: 'Profile username, with or without "linkedin/".' },
+        days: { type: 'integer', minimum: 1, maximum: 730, default: 90, description: 'History window in days.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async handler({ persona, account, days = 90 } = {}, scope) {
+      const rows = await platformAccounts(db, 'linkedin', { persona, account, scope });
+      const personas = await personaIndex();
+      const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
+      const profiles = [];
+      for (const row of rows) {
+        const latest = await profileMetrics.latest(row.id);
+        const history = await profileMetrics.history(row.id, fromDay);
+        const change = {};
+        for (const key of PROFILE_METRIC_KEYS) {
+          const values = history.map(entry => entry[key]).filter(value => value !== null);
+          change[key] = values.length > 1 ? values.at(-1) - values[0] : null;
+        }
+        const entered = Object.values(latest).some(Boolean);
+        profiles.push({
+          account: `linkedin/${row.username}`,
+          persona: personas.get(`linkedin/${row.username}`) ?? personas.get(`linkedin/${row.username.toLowerCase()}`) ?? null,
+          latest,
+          change,
+          history,
+          ...(entered ? {} : { note: 'Nothing entered yet: ask the author for the numbers and use linkedin_profile_metrics_record.' }),
+        });
+      }
+      return {
+        days, from_day: fromDay, count: profiles.length, profiles,
+        ...(profiles.length ? {} : { note: 'No LinkedIn numbers entered yet: ask the author for them and use linkedin_profile_metrics_record.' }),
+      };
+    },
+  }, {
+    name: 'twitter_profile_stats',
+    description:
+      'Audience numbers of X (Twitter) profiles: followers and following today, per day, and their change in the ' +
+      'window. A snapshot is stored once per day by X collection (scraper_run with platform twitter or the persona); ' +
+      'for fresh numbers run it first. Without persona, profiles of personas that must be named are not returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        persona: personaProperty,
+        account: { type: 'string', minLength: 1, description: 'Profile username, with or without "twitter/" or "@".' },
+        days: { type: 'integer', minimum: 1, maximum: 365, default: 30, description: 'History window in days.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async handler({ persona, account, days = 30 } = {}, scope) {
+      const rows = await platformAccounts(db, 'twitter', { persona, account, scope });
+      const personas = await personaIndex();
+      const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
+      const profiles = [];
+      for (const row of rows) {
+        const latest = await stats.latestSubscribers(row.id);
+        const history = await stats.followerHistory(row.id, fromDay);
+        // First and last known value inside the window.
+        const change = field => {
+          const values = history.map(entry => entry[field]).filter(value => value !== null);
+          return values.length ? values.at(-1) - values[0] : null;
+        };
+        profiles.push({
+          account: `twitter/${row.username}`,
+          persona: personas.get(`twitter/${row.username}`) ?? personas.get(`twitter/${row.username.toLowerCase()}`) ?? null,
+          followers: latest?.subscribers ?? null,
+          following: latest?.following ?? null,
+          as_of: latest?.day ?? null,
+          followers_change: change('followers'),
+          following_change: change('following'),
+          history,
+          ...(latest ? {} : { note: 'No snapshot yet: run scraper_run with platform twitter.' }),
+        });
+      }
+      return { days, from_day: fromDay, count: profiles.length, profiles };
+    },
+  }, {
     name: 'telegram_channel_stats',
     description:
       'Audience numbers of Telegram channels: subscribers today and per day, and the joins counted on each ' +
@@ -34,19 +127,7 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async handler({ persona, account, link_title, days = 30 } = {}, scope) {
-      const conds = ["a.platform = 'telegram'"];
-      const params = [];
-      if (account) {
-        conds.push('LOWER(a.username) = LOWER(?)');
-        params.push(account.replace(/^telegram\//i, '').replace(/^@/, ''));
-      }
-      const filter = await personaScopeCondition({ persona, scope });
-      if (filter) {
-        conds.push(filter.sql);
-        params.push(...filter.params);
-      }
-      const accounts = await db.all(
-        `SELECT a.id, a.username FROM accounts a WHERE ${conds.join(' AND ')} ORDER BY a.username`, params);
+      const accounts = await platformAccounts(db, 'telegram', { persona, account, scope });
       const personas = await personaIndex();
       const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
       const wanted = link_title?.trim().toLowerCase();
@@ -76,6 +157,22 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
       return { days, from_day: fromDay, count: channels.length, channels };
     },
   }];
+}
+
+/** Accounts of one platform, narrowed to a username and the persona scope. */
+async function platformAccounts(db, platform, { persona, account, scope }) {
+  const conds = ['a.platform = ?'];
+  const params = [platform];
+  if (account) {
+    conds.push('LOWER(a.username) = LOWER(?)');
+    params.push(account.replace(new RegExp(`^${platform}/`, 'i'), '').replace(/^@/, ''));
+  }
+  const filter = await personaScopeCondition({ persona, scope });
+  if (filter) {
+    conds.push(filter.sql);
+    params.push(...filter.params);
+  }
+  return db.all(`SELECT a.id, a.username FROM accounts a WHERE ${conds.join(' AND ')} ORDER BY a.username`, params);
 }
 
 /** Joins are cumulative per link; the window delta starts at 0 for links created inside it. */

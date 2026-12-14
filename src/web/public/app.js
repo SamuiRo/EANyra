@@ -74,6 +74,9 @@ const tool = (name, args = {}) => api(`/api/tools/${name}`, { method: 'POST', bo
 let session = null;
 let currentView = 'overview';
 let refreshTimer = null;
+// The #N of a draft or post opened by link: #drafts/9, #posts/42.
+let routeId = null;
+const ROUTE_VIEW = { drafts: 'content', posts: 'posts' };
 
 function toast(message, ms = 4000) {
   const node = $('#toast');
@@ -144,10 +147,27 @@ function showApp() {
   navigate(location.hash.slice(1) || 'overview');
 }
 
-async function navigate(view) {
+/** `#N`, `N` or ` # N ` → N; anything else → null. */
+function parseNumber(value) {
+  const match = String(value ?? '').trim().match(/^#?\s*(\d{1,12})$/);
+  const id = match ? Number(match[1]) : 0;
+  return id >= 1 && Number.isSafeInteger(id) ? id : null;
+}
+
+/** Keep the address bar in step with an opened #N without re-rendering. */
+function setRoute(route, id = null) {
+  routeId = id;
+  const hash = id ? `${route}/${id}` : route;
+  if (location.hash.slice(1) !== hash) history.replaceState(null, '', `#${hash}`);
+}
+
+async function navigate(route) {
+  const [name, arg] = String(route).split('/');
+  const id = arg === undefined ? null : parseNumber(arg);
+  let view = ROUTE_VIEW[name] ?? name;
   if (!VIEWS[view]) view = 'overview';
   currentView = view;
-  if (location.hash.slice(1) !== view) history.replaceState(null, '', `#${view}`);
+  setRoute(id && ROUTE_VIEW[name] ? name : view, ROUTE_VIEW[name] ? id : null);
   for (const button of document.querySelectorAll('#tabs button')) {
     button.classList.toggle('active', button.dataset.view === view);
   }
@@ -313,17 +333,32 @@ const VIEWS = {
   },
 
   async content() {
-    const [plan, personas, perf] = await Promise.all([
+    const [plan, personas, perf, linkedin] = await Promise.all([
       tool('content_plan_get'), tool('personas_list'), tool('content_performance_get', { days: 90 }).catch(() => null),
+      tool('linkedin_profile_stats', { days: 365 }).catch(() => null),
     ]);
     const state = VIEWS.content.state ??= { show: 'active', persona: '', platform: '' };
     const list = h('div', { class: 'stack' }, empty('Завантаження…'));
 
+    const showAll = () => { setRoute('content'); loadDrafts(); };
     const loadDrafts = async () => {
       try {
+        if (routeId) {
+          const id = routeId;
+          const draft = await tool('draft_get', { id }).catch(error => {
+            if (error.status === 404 || /Unknown draft/.test(error.message)) return null;
+            throw error;
+          });
+          list.replaceChildren(
+            h('div', { class: 'row between' }, h('strong', {}, `Чернетка #${id}`),
+              h('button', { class: 'small ghost', onclick: showAll }, 'Показати всі чернетки')),
+            draft ? renderContentDraft(draft) : empty(`Чернетки #${id} немає.`),
+          );
+          return;
+        }
         const drafts = (await tool('drafts_list', {
           limit: 200, ...(state.persona ? { persona: state.persona } : {}), ...(state.platform ? { platform: state.platform } : {}),
-        })).filter(d => state.show === 'all' || (state.show === 'active' ? ['draft', 'approved'].includes(d.status) : d.status === state.show));
+        })).filter(d => state.show === 'all' || (state.show === 'active' ? OPEN_DRAFT.includes(d.status) : d.status === state.show));
         list.replaceChildren(...(drafts.length ? drafts.map(renderContentDraft) : [empty('Чернеток немає. Попросіть ШІ написати пост (промпт write_post або content_week) або створіть чернетку вище.')]));
       } catch (error) {
         list.replaceChildren(h('p', { class: 'error' }, error.message));
@@ -345,10 +380,11 @@ const VIEWS = {
     )));
 
     const filters = h('div', { class: 'filters' },
-      selectField('Показати', [['active', 'Чекають рішення'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; loadDrafts(); }),
-      selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; loadDrafts(); }),
-      selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; loadDrafts(); }),
+      selectField('Показати', [['active', 'Чекають рішення'], ['needs_changes', 'Потрібні правки'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; showAll(); }),
+      selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; showAll(); }),
+      selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; showAll(); }),
     );
+    const jump = numberJump('Перейти до чернетки', id => { setRoute('drafts', id); loadDrafts(); });
     loadDrafts();
     return [
       card(
@@ -359,8 +395,9 @@ const VIEWS = {
           h('tbody', {}, planRows))) : empty('Немає акаунтів для публікацій.'),
       ),
       newDraftForm(personas),
-      card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), filters), list),
+      card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), h('div', { class: 'row' }, filters, jump)), list),
       perf && performanceCard(perf),
+      linkedinProfileCard(linkedin, plan),
     ];
   },
 
@@ -754,13 +791,19 @@ const VIEWS = {
     const state = VIEWS.posts.state ??= { persona: '', platform: '', type: 'recent', search: '', limit: 30 };
     const results = h('div', { class: 'stack' }, empty('Завантаження…'));
 
+    if (routeId) state.search = `#${routeId}`;
     const load = async () => {
       const args = { limit: state.limit, ...(state.persona ? { persona: state.persona } : {}), ...(state.platform ? { platform: state.platform } : {}) };
+      // "#42" opens post 42 whatever the filters; other text is a full-text search.
+      const id = /^#\s*\d+$/.test(state.search.trim()) ? parseNumber(state.search) : null;
+      setRoute('posts', id);
       try {
-        const data = state.search
+        const data = id
+          ? await tool('posts_get', { id })
+          : state.search
           ? await tool('posts_search', { ...args, query: state.search })
           : await tool('posts_get', { ...args, type: state.type });
-        results.replaceChildren(...(data.posts.length ? data.posts.map(renderPost) : [empty('Нічого не знайдено.')]));
+        results.replaceChildren(...(data.posts.length ? data.posts.map(renderPost) : [empty(id ? `Поста #${id} немає.` : 'Нічого не знайдено.')]));
       } catch (error) {
         results.replaceChildren(h('p', { class: 'error' }, error.message));
       }
@@ -770,11 +813,12 @@ const VIEWS = {
       selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; load(); }),
       selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; load(); }),
       selectField('Відбір', [['recent', 'Нові'], ['top_engagement', 'Найпопулярніші'], ['sample', 'Мікс для стилю']], state.type, v => { state.type = v; load(); }),
-      h('label', {}, 'Пошук', h('input', { type: 'search', value: state.search, placeholder: 'текст…', oninput: e => { state.search = e.target.value; } })),
+      h('label', {}, 'Пошук', h('input', { type: 'search', value: state.search, placeholder: 'текст або #N', title: '#N відкриває пост із цим номером', oninput: e => { state.search = e.target.value; } })),
       h('button', { type: 'submit' }, 'Знайти'),
     );
     load();
-    return [card(h('h2', {}, 'Опубліковані пости'), filters), results];
+    // The posts belong to the search that found them: one section, posts as tiles inside.
+    return [card(h('div', { class: 'row between' }, h('h2', {}, 'Опубліковані пости'), filters), results)];
   },
 
   async signals() {
@@ -838,9 +882,27 @@ function safeLink(url, text) {
   }
 }
 
+/** The #N agents use for a draft or post; a link that opens it. */
+function numberLink(route, id) {
+  return h('a', { class: 'item-id mono', href: `#${route}/${id}`, title: `Посилання на #${id}` }, `#${id}`);
+}
+
+/** Small "go to #N" form. */
+function numberJump(label, onJump) {
+  const input = h('input', { type: 'text', inputmode: 'numeric', placeholder: '#N', size: 6, 'aria-label': label });
+  return h('form', { class: 'filters', onsubmit: event => {
+    event.preventDefault();
+    const id = parseNumber(input.value);
+    if (!id) { toast('Введіть номер, наприклад #9.'); return; }
+    input.value = '';
+    onJump(id);
+  } }, h('label', {}, label, input), h('button', { type: 'submit' }, 'Перейти'));
+}
+
 function renderPost(post) {
   return h('article', { class: 'card post' },
     h('div', { class: 'post-meta' },
+      numberLink('posts', post.id),
       badge(post.platform, 'running'), post.account && h('span', {}, `@${post.account}`), h('span', {}, when(post.posted_at)),
       h('span', {}, `♥ ${fmt(post.likes)}`), h('span', {}, `↻ ${fmt(post.reposts)}`), h('span', {}, `💬 ${fmt(post.replies)}`),
       post.views !== null && h('span', {}, `👁 ${fmt(post.views)}`),
@@ -1352,8 +1414,30 @@ async function mcpToken(exists) {
 
 const PLAN = { overdue: 'прострочено', due: 'час публікувати', on_track: 'за планом', no_target: 'без цілі' };
 const PLAN_KIND = { overdue: 'error', due: 'stale', on_track: 'ok', no_target: 'skipped' };
-const DRAFT = { draft: 'чернетка', approved: 'схвалено', published: 'опубліковано', discarded: 'відхилено' };
-const DRAFT_KIND = { draft: 'draft', approved: 'running', published: 'success', discarded: 'skipped' };
+const DRAFT = { draft: 'чернетка', needs_changes: 'потрібні правки', approved: 'схвалено', published: 'опубліковано', discarded: 'відхилено' };
+const DRAFT_KIND = { draft: 'draft', needs_changes: 'error', approved: 'running', published: 'success', discarded: 'skipped' };
+/** Drafts that still wait for the author or the agent. */
+const OPEN_DRAFT = ['draft', 'needs_changes', 'approved'];
+
+/** The three review actions: what the field means and what happens. */
+const REVIEW = {
+  approve: {
+    label: 'Схвалити з правкою…', title: 'Схвалити з правкою',
+    hint: 'Виправте текст і схваліть. Пара «було → стало» стане для агента зразком голосу цієї персони.',
+    submit: 'Схвалити', done: 'Схвалено з правкою.', kind: 'primary',
+  },
+  changes: {
+    label: 'Потрібні правки…', title: 'Потрібні правки',
+    hint: 'Що не так або як переписати. Чернетка повернеться агенту з цим відгуком.',
+    placeholder: 'Наприклад: забагато пафосу, коротше, перший рядок — гачок', submit: 'Повернути агенту',
+    done: 'Повернуто агенту.', kind: 'primary', required: true,
+  },
+  discard: {
+    label: 'Відхилити…', title: 'Відхилити з причиною',
+    hint: 'Чому не підходить. Причина стане для агента антиприкладом голосу.',
+    placeholder: 'Наприклад: тема не для цієї персони', submit: 'Відхилити', done: 'Відхилено.', kind: 'danger',
+  },
+};
 const PLATFORM_LABEL = { twitter: 'X', telegram: 'Telegram', linkedin: 'LinkedIn', threads: 'Threads' };
 const LIMIT = { twitter: 280, linkedin: 3000, telegram: 4096, threads: 500 };
 
@@ -1453,9 +1537,9 @@ function renderContentDraft(draft) {
       toast(error.message, 7000);
     }
   };
-  const open = ['draft', 'approved'].includes(draft.status);
+  const open = OPEN_DRAFT.includes(draft.status);
   const sending = draft.telegram && ['sending', 'unknown'].includes(draft.telegram.status);
-  const textView = h('div', { class: 'preserve' }, draft.text);
+  const textView = h('div', { class: 'preserve draft-text' }, draft.text);
 
   const edit = () => {
     const area = h('textarea', {}, draft.text);
@@ -1469,9 +1553,46 @@ function renderContentDraft(draft) {
     area.focus();
   };
 
+  // One of the three review actions, with its text field, in place of the text.
+  const review = action => {
+    const spec = REVIEW[action];
+    const note = h('textarea', { class: 'review-note', placeholder: spec.placeholder ?? 'Коментар (необовʼязково)' });
+    const area = action === 'approve' ? h('textarea', {}, draft.text) : null;
+    const counter = h('span', {});
+    const refresh = () => counter.replaceChildren(area ? lengthCounter(draft.platform, [...area.value].length) : '');
+    area?.addEventListener('input', refresh);
+    refresh();
+    const submit = async () => {
+      if (spec.required && !note.value.trim()) { toast('Напишіть, що змінити.'); note.focus(); return; }
+      try {
+        await api('/api/drafts/review', { method: 'POST', body: {
+          id: draft.id, action, note: note.value, ...(area ? { text: area.value } : {}),
+        } });
+        toast(spec.done);
+        VIEWS.content.reload?.();
+      } catch (error) {
+        toast(error.message, 7000);
+      }
+    };
+    const panel = h('div', { class: 'review stack' },
+      h('strong', {}, spec.title),
+      h('p', { class: 'muted' }, spec.hint),
+      area, area && h('label', { class: 'muted' }, 'Коментар до правки (необовʼязково)'),
+      note,
+      h('div', { class: 'row between' }, counter, h('div', { class: 'row' },
+        h('button', { class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+        h('button', { class: spec.kind, onclick: submit }, spec.submit))));
+    textView.replaceWith(panel);
+    actionBar?.remove();
+    (area ?? note).focus();
+  };
+
   const actions = [];
+  let actionBar = null;
   if (open && !sending) actions.push(h('button', { class: 'small', onclick: edit }, 'Редагувати'));
-  if (draft.status === 'draft') actions.push(h('button', { class: 'small', onclick: () => update({ status: 'approved' }, 'Схвалено.') }, 'Схвалити'));
+  if (['draft', 'needs_changes'].includes(draft.status)) actions.push(h('button', { class: 'small', onclick: () => update({ status: 'approved' }, 'Схвалено.') }, 'Схвалити'));
+  if (open && !sending && draft.status !== 'approved') actions.push(h('button', { class: 'small', onclick: () => review('approve') }, REVIEW.approve.label));
+  if (open && !sending && draft.status !== 'needs_changes') actions.push(h('button', { class: 'small', onclick: () => review('changes') }, REVIEW.changes.label));
   if (draft.status === 'approved') actions.push(h('button', { class: 'small', onclick: () => update({ status: 'draft' }) }, 'Повернути в чернетки'));
   actions.push(h('button', { class: 'small', onclick: () => copyText(draft.text, 'Текст скопійовано') }, 'Копіювати'));
   if (open && draft.publishing === 'manual') {
@@ -1482,13 +1603,31 @@ function renderContentDraft(draft) {
   if (open && draft.platform === 'telegram' && !sending) {
     actions.push(h('button', { class: 'small danger', onclick: () => publishTelegramDraft(draft) }, 'Опублікувати в Telegram…'));
   }
-  if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => update({ status: 'discarded' }, 'Відхилено.') }, 'Відхилити'));
+  if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => review('discard') }, REVIEW.discard.label));
+  // An empty media plan is only an action, not a section on every card.
+  if (!draft.media.length && open && !sending) {
+    actions.splice(1, 0, h('button', { class: 'small', onclick: event => {
+      event.currentTarget.closest('.draft-actions').before(mediaEditor(draft, media => update({ media }, 'Медіа-план збережено.')));
+      event.currentTarget.remove();
+    } }, 'Додати медіа'));
+  }
+  if (actions.length) actionBar = h('div', { class: 'draft-actions' }, actions);
+
+  // On a wide screen the post is on the left and what the agent says about it on the right.
+  const side = [
+    draft.notes && draftNotes(draft.notes),
+    draft.revision_count > 1 && revisionHistory(draft),
+  ].filter(Boolean);
+  if (side.length) node.classList.add('has-side');
 
   fill(
-    h('div', { class: 'post-meta' },
+    // Header: which draft, where it goes and where it stands; then quieter details.
+    h('header', { class: 'draft-head' },
+      numberLink('drafts', draft.id),
       badge(DRAFT[draft.status] ?? draft.status, DRAFT_KIND[draft.status]),
-      badge(PLATFORM_LABEL[draft.platform] ?? draft.platform, 'running'),
-      h('span', {}, draft.account ? `@${draft.account}` : 'акаунт не вибрано'),
+      h('span', { class: 'draft-target' }, PLATFORM_LABEL[draft.platform] ?? draft.platform,
+        h('span', { class: 'muted' }, ' · '), draft.account ? `@${draft.account}` : 'акаунт не вибрано')),
+    h('div', { class: 'post-meta draft-meta' },
       draft.persona && h('span', {}, `персона ${draft.persona}`),
       h('span', {}, draft.created_by === 'user' ? 'вручну' : 'від ШІ'),
       h('span', {}, when(draft.updated_at)),
@@ -1496,18 +1635,156 @@ function renderContentDraft(draft) {
       draft.signal_ids.length ? h('span', {}, `на основі ${draft.signal_ids.length} сигн.`) : null,
       draft.published_url && safeLink(draft.published_url, 'відкрити пост'),
     ),
-    draft.post && h('div', { class: 'post-meta' },
-      h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
-      h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
-    draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
-    textView,
-    draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
-    draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
-    draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
-    sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
-    actions.length && h('div', { class: 'draft-actions' }, actions),
+    h('div', { class: 'draft-main stack' },
+      draft.post && h('div', { class: 'post-meta' },
+        h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
+        h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
+      draft.status === 'published' && !draft.post && !draft.analytics_snapshots && draft.platform !== 'linkedin'
+        && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
+      textView,
+      draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
+      draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
+      draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+      draft.status === 'published' && postAnalyticsSection(draft),
+      draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
+      draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
+      sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
+    ),
+    side.length > 0 && h('aside', { class: 'draft-side stack' }, ...side),
+    actionBar,
   );
   return node;
+}
+
+const MEDIA_KIND = { image: 'картинка', screenshot: 'скрін', slide: 'слайд', video: 'відео' };
+const MEDIA_STATUS = { todo: 'треба зробити', ready: 'готово' };
+/** A media item as draft_update takes it (no position, no empty file). */
+const mediaItem = ({ kind, description, status, file }) => ({ kind, description, status, ...(file ? { file } : {}) });
+
+/** The ordered images / carousel slides of a draft, with status; editable while the draft is open. */
+function mediaPlan(draft, { editable, save }) {
+  const node = h('div', { class: 'media-plan stack' });
+  const summary = draft.media_summary;
+  const header = h('div', { class: 'row between' },
+    h('strong', {}, 'Медіа', summary ? ` · ${summary.ready}/${summary.total} готово${summary.carousel ? ' · карусель' : ''}` : ''),
+    editable && h('button', { class: 'small', onclick: () => node.replaceWith(mediaEditor(draft, save)) },
+      draft.media.length ? 'Редагувати медіа' : 'Додати медіа'));
+  const toggle = item => save(draft.media.map(entry => mediaItem(entry.position === item.position
+    ? { ...entry, status: entry.status === 'ready' ? 'todo' : 'ready' } : entry)));
+  const rows = draft.media.map(item => h('li', { class: 'media-item' },
+    h('div', { class: 'post-meta' },
+      badge(MEDIA_KIND[item.kind] ?? item.kind, 'running'),
+      badge(MEDIA_STATUS[item.status] ?? item.status, item.status === 'ready' ? 'success' : 'draft'),
+      item.file && (safeLink(item.file, 'файл ↗') ?? h('span', { class: 'mono' }, item.file)),
+      editable && h('button', { class: 'small ghost', onclick: () => toggle(item) }, item.status === 'ready' ? 'Ще не готово' : 'Готово')),
+    h('div', { class: 'preserve' }, item.description)));
+  node.append(header, rows.length ? h('ol', { class: 'media-list' }, rows) : h('p', { class: 'muted' }, 'Картинок чи слайдів ще не заплановано.'));
+  return node;
+}
+
+/** Edit the whole plan: order, kind, what it shows, status, file. */
+function mediaEditor(draft, save) {
+  const items = draft.media.map(mediaItem);
+  const node = h('div', { class: 'media-plan stack' });
+  const render = () => {
+    const rows = items.map((item, index) => {
+      const set = key => event => { items[index][key] = event.target.value; };
+      const move = delta => () => {
+        const target = index + delta;
+        if (target < 0 || target >= items.length) return;
+        [items[index], items[target]] = [items[target], items[index]];
+        render();
+      };
+      return h('li', { class: 'media-item stack' },
+        h('div', { class: 'row' },
+          h('select', { onchange: set('kind'), 'aria-label': 'Тип' },
+            Object.entries(MEDIA_KIND).map(([value, text]) => h('option', { value, selected: value === item.kind }, text))),
+          h('select', { onchange: set('status'), 'aria-label': 'Статус' },
+            Object.entries(MEDIA_STATUS).map(([value, text]) => h('option', { value, selected: value === item.status }, text))),
+          h('button', { class: 'small ghost', onclick: move(-1), disabled: index === 0, title: 'Вище' }, '↑'),
+          h('button', { class: 'small ghost', onclick: move(1), disabled: index === items.length - 1, title: 'Нижче' }, '↓'),
+          h('button', { class: 'small ghost', onclick: () => { items.splice(index, 1); render(); }, title: 'Прибрати' }, '✕')),
+        h('textarea', { class: 'media-description', placeholder: 'Що на ньому (і текст слайда)', oninput: set('description') }, item.description),
+        h('input', { type: 'text', placeholder: 'Файл або посилання (необовʼязково)', value: item.file ?? '', oninput: set('file') }));
+    });
+    node.replaceChildren(
+      h('strong', {}, 'Медіа-план'),
+      h('p', { class: 'muted' }, 'Порядок = порядок картинок або слайдів каруселі.'),
+      rows.length ? h('ol', { class: 'media-list' }, rows) : h('p', { class: 'muted' }, 'Порожньо.'),
+      h('div', { class: 'row between' },
+        h('button', { class: 'small', onclick: () => { items.push({ kind: items.at(-1)?.kind ?? 'image', description: '', status: 'todo' }); render(); } }, '+ Додати'),
+        h('div', { class: 'row' },
+          h('button', { class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+          h('button', { class: 'primary', onclick: () => save(items.map(item => mediaItem({ ...item, description: item.description.trim(), file: item.file?.trim() }))) }, 'Зберегти'))));
+  };
+  render();
+  return node;
+}
+
+const REVISION_AUTHOR = { agent: 'ШІ', author: 'ви', unknown: 'до історії версій' };
+const REVISION_KIND = { created: 'створено', edit: 'правка', published: 'опубліковано', imported: 'текст до v5.3.0' };
+
+/** Every text the draft had, loaded when opened. */
+// Agent notes are free text. A line «=== … ===» starts a log of earlier iterations; a paragraph that
+// opens with an upper-case label («ПИТАННЯ ДО ВЛАСНИКА:», «VISUAL:») is a section of its own.
+const NOTE_LOG = /^\s*===\s*(.+?)\s*===\s*$/;
+const NOTE_LABEL = /^([^:\n]{3,48}):\s*(.*)$/;
+const NOTE_KEEP_OPEN = /питан|question/i;
+const NOTE_LONG = { lines: 4, chars: 320 };
+
+/** Split agent notes into paragraphs; long labelled sections and the iteration log collapse. */
+function noteSections(notes) {
+  const sections = [];
+  let log = null;
+  for (const paragraph of String(notes).split(/\n\s*\n/)) {
+    if (!paragraph.trim()) continue;
+    const [first, ...rest] = paragraph.split('\n');
+    const logTitle = first.match(NOTE_LOG)?.[1];
+    if (logTitle) {
+      log = { title: logTitle, text: rest.join('\n'), collapsed: true, open: false };
+      sections.push(log);
+      continue;
+    }
+    if (log) { log.text = [log.text, paragraph].filter(Boolean).join('\n\n'); continue; }
+    const label = first.match(NOTE_LABEL);
+    const isLabel = label && label[1] === label[1].toUpperCase() && /\p{L}{3}/u.test(label[1]);
+    const long = paragraph.split('\n').length > NOTE_LONG.lines || paragraph.length > NOTE_LONG.chars;
+    if (isLabel && long) {
+      sections.push({ title: label[1].trim(), text: [label[2], ...rest].filter(Boolean).join('\n'), collapsed: true, open: NOTE_KEEP_OPEN.test(label[1]) });
+    } else {
+      sections.push({ text: paragraph, collapsed: false });
+    }
+  }
+  return sections;
+}
+
+function draftNotes(notes) {
+  return h('div', { class: 'draft-notes stack' },
+    h('strong', {}, 'Нотатки агента'),
+    ...noteSections(notes).map(section => section.collapsed
+      ? h('details', { class: 'note-section', ...(section.open ? { open: '' } : {}) },
+        h('summary', {}, section.title), h('div', { class: 'preserve' }, section.text))
+      : h('div', { class: 'preserve' }, section.text)));
+}
+
+function revisionHistory(draft) {
+  const list = h('div', { class: 'stack' }, empty('Завантаження…'));
+  const details = h('details', { class: 'revisions' }, h('summary', {}, `Історія версій (${draft.revision_count})`), list);
+  details.addEventListener('toggle', async () => {
+    if (!details.open || details.dataset.loaded) return;
+    try {
+      const { revisions } = await tool('draft_get', { id: draft.id });
+      details.dataset.loaded = '1';
+      list.replaceChildren(...[...revisions].reverse().map(revision => h('div', { class: 'revision stack' },
+        h('div', { class: 'post-meta' },
+          badge(REVISION_KIND[revision.kind] ?? revision.kind, revision.kind === 'published' ? 'success' : 'skipped'),
+          h('span', {}, REVISION_AUTHOR[revision.author] ?? revision.author), h('span', {}, when(revision.created_at))),
+        h('div', { class: 'preserve' }, revision.text))));
+    } catch (error) {
+      list.replaceChildren(h('p', { class: 'error' }, error.message));
+    }
+  });
+  return details;
 }
 
 function ratio(value) {
@@ -1530,17 +1807,248 @@ function performanceCard(perf) {
       h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Пост'), h('th', {}, 'Акаунт'), h('th', {}, 'Реакції'), h('th', {}, 'Відносно типового'))),
         h('tbody', {}, perf.drafts.slice(0, 10).map(d => h('tr', {},
-          h('td', { class: 'preserve' }, d.text.length > 120 ? `${d.text.slice(0, 120)}…` : d.text),
+          h('td', { class: 'preserve' }, numberLink('drafts', d.id), ' ', d.text.length > 120 ? `${d.text.slice(0, 120)}…` : d.text),
           h('td', { class: 'mono' }, `${d.platform}/${d.account ?? '—'}`),
           h('td', {}, `♥ ${fmt(d.likes)} ↻ ${fmt(d.reposts)} 💬 ${fmt(d.replies)}`),
           h('td', {}, ratio(d.vs_median)),
         ))))),
-    ] : empty(perf.published
+    ] : perf.analytics?.length ? null : empty(perf.published
       ? `Опубліковано ${perf.published}, але пости ще не зібрані. Запустіть збір відповідних акаунтів.`
       : 'Ще немає опублікованих чернеток за цей період.'),
     perf.not_yet_collected.length && perf.measured
       ? h('p', { class: 'muted' }, `Ще без метрик: ${perf.not_yet_collected.length} (чекають на збір).`) : null,
+    perf.analytics?.length ? [
+      h('h3', {}, 'Внесена статистика (LinkedIn Post analytics)'),
+      h('p', { class: 'muted' }, 'Останній знімок кожного поста. Порівнюйте пости однакового віку (год після публікації).'),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Пост'), h('th', {}, 'Вихід'), h('th', {}, 'Формат / тест'), h('th', {}, 'Покази'),
+          h('th', {}, 'Залученість'), h('th', {}, 'Год'), h('th', {}, 'Знімків'))),
+        h('tbody', {}, perf.analytics.map(entry => h('tr', {},
+          h('td', { class: 'preserve' }, numberLink('drafts', entry.id), ' ', entry.text.length > 90 ? `${entry.text.slice(0, 90)}…` : entry.text),
+          h('td', {}, entry.published_weekday ? `${entry.published_weekday} ${String(entry.published_hour).padStart(2, '0')}:00` : '—'),
+          h('td', {}, [entry.post_format && (POST_FORMAT[entry.post_format] ?? entry.post_format), entry.test && `${entry.test.variable} = ${entry.test.value ?? '—'}`].filter(Boolean).join(' · ') || '—'),
+          h('td', {}, entry.impressions === null ? '—' : fmt(entry.impressions)),
+          h('td', {}, entry.engagement_rate === null ? '—' : percent(Math.round(entry.engagement_rate * 1000) / 10)),
+          h('td', {}, entry.age_hours ?? '—'),
+          h('td', {}, entry.snapshots))))))] : null,
   );
+}
+
+const POST_COUNTS = [
+  ['impressions', 'Покази'], ['members_reached', 'Охоплення'], ['reactions', 'Реакції'], ['comments', 'Коментарі'],
+  ['reposts', 'Репости'], ['saves', 'Збереження'], ['sends', 'Надсилання'], ['profile_viewers', 'Перегляди профілю'],
+  ['followers_gained', 'Нові фоловери'], ['document_page_views', 'Перегляди сторінок док.'],
+];
+const POST_FORMAT = { text: 'текст', image: 'картинка', document: 'документ (PDF)', video: 'відео', article: 'стаття', poll: 'опитування' };
+const percent = value => value === null || value === undefined ? '—' : `${String(value).replace('.', ',')}%`;
+const localInput = date => {
+  const d = new Date(date);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+/**
+ * "Top demographics" typed one per line: «Seniority: Senior — 31%».
+ * The percent needs a % sign, so values like «2-10 employees» stay whole.
+ */
+function parseDemographics(text) {
+  const rows = [];
+  for (const [index, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = line.match(/^([^:]+):\s*(.+?)(?:\s*[—–-]?\s*(\d+(?:[.,]\d+)?)\s*%)?$/);
+    if (!match) throw new Error(`Демографія, рядок ${index + 1}: напишіть «вимір: значення — 31%».`);
+    rows.push({ dimension: match[1].trim(), value: match[2].trim(), ...(match[3] ? { percent: Number(match[3].replace(',', '.')) } : {}) });
+  }
+  return rows;
+}
+
+/** Hand-entered analytics of a published draft: the latest snapshot, history, and a form for a new one. */
+function postAnalyticsSection(draft) {
+  const node = h('div', { class: 'post-analytics stack' });
+  const body = h('div', { class: 'stack' });
+  const add = h('button', { class: 'small', onclick: () => { body.replaceChildren(postAnalyticsForm(draft, load)); add.remove(); } }, 'Внести знімок…');
+  node.append(h('div', { class: 'row between' },
+    h('strong', {}, 'Статистика поста', draft.analytics_snapshots ? ` · знімків: ${draft.analytics_snapshots}` : ''), add), body);
+
+  async function load() {
+    try {
+      const data = await tool('post_analytics_get', { draft_id: draft.id });
+      node.replaceWith(postAnalyticsSection({ ...draft, analytics_snapshots: data.count, ...data.draft, _data: data }));
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  }
+  const show = data => {
+    const latest = data.latest;
+    if (!latest) { body.replaceChildren(h('p', { class: 'muted' }, 'Ще немає цифр. Внесіть їх з LinkedIn → Post analytics; знімок через 12 год і через 7 днів покаже динаміку.')); return; }
+    const change = key => data.change?.[key] ? ` (${data.change[key] > 0 ? '+' : ''}${fmt(data.change[key])})` : '';
+    // replaceChildren would print false/null as text; h() skips them.
+    body.replaceChildren(...h('div', {},
+      h('div', { class: 'post-meta' },
+        h('span', {}, `станом на ${when(latest.captured_at)}`),
+        latest.age_hours !== null && h('span', {}, `через ${latest.age_hours} год після публікації`),
+        data.draft.post_format && h('span', {}, POST_FORMAT[data.draft.post_format] ?? data.draft.post_format),
+        data.draft.test && h('span', {}, `тест: ${data.draft.test.variable} = ${data.draft.test.value ?? '—'}`)),
+      h('div', { class: 'grid analytics-grid' },
+        ...POST_COUNTS.filter(([key]) => latest[key] !== null).map(([key, label]) => h('div', {},
+          h('div', { class: 'muted' }, label), h('div', { class: 'stat-small' }, fmt(latest[key]), h('span', { class: 'muted' }, change(key))))),
+        latest.out_of_network_pct !== null && h('div', {}, h('div', { class: 'muted' }, 'Поза мережею'), h('div', { class: 'stat-small' }, percent(latest.out_of_network_pct))),
+        latest.engagement_rate !== null && h('div', {}, h('div', { class: 'muted' }, 'Залученість'), h('div', { class: 'stat-small' }, percent(Math.round(latest.engagement_rate * 1000) / 10)))),
+      latest.demographics.length > 0 && h('div', { class: 'post-meta' }, h('span', {}, 'Аудиторія:'),
+        ...latest.demographics.map(row => h('span', {}, `${row.value} ${percent(row.percent)}`))),
+      data.count > 1 && h('details', {},
+        h('summary', {}, `Усі знімки (${data.count})`),
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Коли'), h('th', {}, 'Год'), ...POST_COUNTS.map(([, label]) => h('th', {}, label)), h('th', {}, 'Поза мережею'))),
+          h('tbody', {}, [...data.snapshots].reverse().map(snapshot => h('tr', {},
+            h('td', {}, when(snapshot.captured_at)), h('td', {}, snapshot.age_hours ?? '—'),
+            ...POST_COUNTS.map(([key]) => h('td', {}, snapshot[key] === null ? '—' : fmt(snapshot[key]))),
+            h('td', {}, percent(snapshot.out_of_network_pct)))))))),
+    ).childNodes);
+  };
+  if (draft._data) show(draft._data);
+  else if (draft.analytics_snapshots) tool('post_analytics_get', { draft_id: draft.id }).then(show).catch(error => body.replaceChildren(h('p', { class: 'error' }, error.message)));
+  else show({ latest: null });
+  return node;
+}
+
+function postAnalyticsForm(draft, done) {
+  const now = new Date();
+  const captured = h('input', { type: 'datetime-local', value: localInput(now), max: localInput(now) });
+  const published = h('input', { type: 'datetime-local', value: draft.published_at ? localInput(draft.published_at) : '' });
+  const inputs = Object.fromEntries(POST_COUNTS.map(([key]) => [key, h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' })]));
+  const outside = h('input', { type: 'number', min: '0', max: '100', step: '0.1' });
+  const format = h('select', {}, h('option', { value: '' }, '—'),
+    ...Object.entries(POST_FORMAT).map(([value, label]) => h('option', { value, ...(draft.post_format === value ? { selected: '' } : {}) }, label)));
+  const variable = h('input', { type: 'text', value: draft.test?.variable ?? '', placeholder: 'напр. hashtags' });
+  const value = h('input', { type: 'text', value: draft.test?.value ?? '', placeholder: 'напр. none' });
+  const demographics = h('textarea', { class: 'review-note', placeholder: 'Seniority: Senior — 31%\nCompany size: 2-10 employees — 19%\nIndustry: IT Services — 19%' });
+  const note = h('input', { type: 'text', placeholder: 'необовʼязково' });
+  const submit = async event => {
+    event.preventDefault();
+    try {
+      const numbers = {};
+      for (const [key, input] of Object.entries(inputs)) if (input.value.trim() !== '') numbers[key] = Number(input.value);
+      if (outside.value.trim() !== '') numbers.out_of_network_pct = Number(outside.value.replace(',', '.'));
+      const publishedAt = published.value ? new Date(published.value).toISOString() : null;
+      await tool('post_analytics_record', {
+        draft_id: draft.id, captured_at: new Date(captured.value || now).toISOString(), ...numbers,
+        demographics: parseDemographics(demographics.value),
+        ...(publishedAt && publishedAt !== draft.published_at ? { published_at: publishedAt } : {}),
+        ...(format.value ? { format: format.value } : {}),
+        ...(variable.value.trim() ? { test_variable: variable.value.trim() } : {}),
+        ...(value.value.trim() ? { test_value: value.value.trim() } : {}),
+        ...(note.value.trim() ? { note: note.value.trim() } : {}),
+      });
+      toast('Знімок збережено.');
+      await done();
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  };
+  return h('form', { class: 'stack', onsubmit: submit },
+    h('p', { class: 'muted' }, 'Цифри з LinkedIn → Post analytics. Кожне внесення — новий знімок; порожні поля пропускаються.'),
+    h('div', { class: 'filters' },
+      h('label', {}, 'Коли зчитано', captured),
+      ...POST_COUNTS.map(([key, label]) => h('label', {}, label, inputs[key])),
+      h('label', {}, 'Поза мережею, %', outside)),
+    h('div', { class: 'filters' },
+      h('label', {}, 'Опубліковано', published),
+      h('label', {}, 'Формат', format),
+      h('label', {}, 'Що тестуємо', variable),
+      h('label', {}, 'Значення тесту', value)),
+    h('label', { class: 'field' }, h('span', {}, 'Аудиторія (Top demographics), рядок на пару'), demographics),
+    h('label', { class: 'field' }, h('span', {}, 'Нотатка'), note),
+    h('div', { class: 'row end' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+      h('button', { type: 'submit', class: 'primary' }, 'Зберегти знімок')));
+}
+
+const PROFILE_METRIC = [
+  ['search_appearances', 'Появи в пошуку', 'за 7 днів'],
+  ['profile_views', 'Перегляди профілю', 'за 90 днів'],
+  ['post_impressions', 'Покази постів', 'за 7 днів'],
+  ['followers', 'Фоловери', ''],
+  ['connections', 'Контакти', ''],
+];
+
+/**
+ * LinkedIn profile numbers entered by hand from the profile dashboard, with history.
+ * A configured profile with nothing entered yet is shown too, so its first day can be entered.
+ */
+function linkedinProfileCard(stats, plan) {
+  if (!stats) return null;
+  const known = new Set(stats.profiles.map(profile => profile.account));
+  const blank = plan.personas.flatMap(group => group.accounts
+    .filter(item => item.account.startsWith('linkedin/') && !known.has(item.account))
+    .map(item => ({
+      account: item.account, persona: group.persona?.slug ?? null, history: [],
+      latest: Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, null])),
+      change: Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, null])),
+    })));
+  stats = { ...stats, profiles: [...stats.profiles, ...blank] };
+  if (!stats.profiles.length) return null;
+  const signed = value => value === null ? '' : value > 0 ? `+${fmt(value)}` : value < 0 ? `−${fmt(-value)}` : '±0';
+  // After an entry only this card is drawn again, so the page does not jump.
+  const reload = async () => node.replaceWith(linkedinProfileCard(await tool('linkedin_profile_stats', { days: 365 }), plan));
+  const node = card(
+    h('h2', {}, 'LinkedIn: показники профілю'),
+    h('p', { class: 'muted' }, 'LinkedIn не віддає ці цифри, тож їх вносять вручну з панелі профілю. Головна — появи в пошуку. Зміна — від першого до останнього запису за рік.'),
+    ...stats.profiles.map(profile => {
+      const history = [...profile.history].reverse();
+      return h('div', { class: 'stack' },
+        stats.profiles.length > 1 && h('strong', { class: 'mono' }, profile.account),
+        h('div', { class: 'grid profile-metrics' }, PROFILE_METRIC.map(([key, label, window]) => {
+          const latest = profile.latest[key];
+          return h('div', {},
+            h('div', { class: 'muted' }, label, window && ` · ${window}`),
+            h('div', { class: 'stat' }, latest ? fmt(latest.value) : '—'),
+            h('div', { class: 'muted' }, latest ? [signed(profile.change[key]), ' ', `на ${latest.day}`] : 'ще не внесено'));
+        })),
+        profileMetricsForm(profile, reload),
+        history.length ? h('details', {},
+          h('summary', {}, `Історія (${history.length})`),
+          h('div', { class: 'table-wrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, h('th', {}, 'День'), ...PROFILE_METRIC.map(([, label]) => h('th', {}, label)), h('th', {}, 'Нотатка'))),
+            h('tbody', {}, history.map(entry => h('tr', {},
+              h('td', {}, entry.day),
+              ...PROFILE_METRIC.map(([key]) => h('td', {}, entry[key] === null ? '—' : fmt(entry[key]))),
+              h('td', { class: 'muted' }, entry.note ?? '')))))))
+          : null,
+      );
+    }),
+  );
+  return node;
+}
+
+function profileMetricsForm(profile, reload) {
+  const today = new Date().toISOString().slice(0, 10);
+  const day = h('input', { type: 'date', value: today, max: today });
+  const inputs = Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' })]));
+  const note = h('input', { type: 'text', placeholder: 'необовʼязково, напр. «після каруселі»' });
+  const submit = async event => {
+    event.preventDefault();
+    const numbers = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      if (input.value.trim() !== '') numbers[key] = Number(input.value);
+    }
+    if (!Object.keys(numbers).length) { toast('Впишіть хоча б одну цифру.'); return; }
+    try {
+      const saved = await tool('linkedin_profile_metrics_record', {
+        account: profile.account, ...(profile.persona ? { persona: profile.persona } : {}),
+        day: day.value || today, ...numbers, ...(note.value.trim() ? { note: note.value.trim() } : {}),
+      });
+      toast(saved.updated ? `Запис за ${saved.entry.day} оновлено.` : `Збережено за ${saved.entry.day}.`);
+      await reload();
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  };
+  return h('form', { class: 'filters', onsubmit: submit },
+    h('label', {}, 'День', day),
+    ...PROFILE_METRIC.map(([key, label]) => h('label', {}, label, inputs[key])),
+    h('label', { class: 'profile-note' }, 'Нотатка', note),
+    h('button', { type: 'submit', class: 'primary' }, 'Внести'));
 }
 
 async function markPublished(draft) {
