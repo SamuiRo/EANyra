@@ -7,6 +7,28 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.7.0 — 2026-12-14
+
+The web UI shows at a glance where a section starts and where a single draft
+or post is.
+
+### Changed
+
+- **Sections and items look different.** A section («План публікацій»,
+  «Чернетки», «Опубліковані пости») is a panel with a larger title (20 px)
+  and no outline; a draft, post, signal or persona inside it is a tile in its
+  own tone (`--inset`) instead of another bordered card. The page background
+  is a step darker in the light theme, so sections stand apart from it.
+- **Draft header.** The first row of a draft is its identity: `#N`, status,
+  platform and account; persona, author, time and length follow on a quieter
+  row. The draft text is 15 px with a reading width.
+- **Less noise.** An empty media plan is a «Додати медіа» button instead of a
+  block on every draft. Review panels, the media plan and revisions are
+  filled surfaces instead of side stripes.
+- **Posts tab.** Search results sit inside the «Опубліковані пости» section.
+
+No data or MCP changes.
+
 ## 5.6.0 — 2026-12-14
 
 A draft carries its media plan, so the visuals no longer get lost in notes.

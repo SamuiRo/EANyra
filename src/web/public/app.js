@@ -815,7 +815,8 @@ const VIEWS = {
       h('button', { type: 'submit' }, 'Знайти'),
     );
     load();
-    return [card(h('h2', {}, 'Опубліковані пости'), filters), results];
+    // The posts belong to the search that found them: one section, posts as tiles inside.
+    return [card(h('div', { class: 'row between' }, h('h2', {}, 'Опубліковані пости'), filters), results)];
   },
 
   async signals() {
@@ -1536,7 +1537,7 @@ function renderContentDraft(draft) {
   };
   const open = OPEN_DRAFT.includes(draft.status);
   const sending = draft.telegram && ['sending', 'unknown'].includes(draft.telegram.status);
-  const textView = h('div', { class: 'preserve' }, draft.text);
+  const textView = h('div', { class: 'preserve draft-text' }, draft.text);
 
   const edit = () => {
     const area = h('textarea', {}, draft.text);
@@ -1601,14 +1602,23 @@ function renderContentDraft(draft) {
     actions.push(h('button', { class: 'small danger', onclick: () => publishTelegramDraft(draft) }, 'Опублікувати в Telegram…'));
   }
   if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => review('discard') }, REVIEW.discard.label));
+  // An empty media plan is only an action, not a section on every card.
+  if (!draft.media.length && open && !sending) {
+    actions.splice(1, 0, h('button', { class: 'small', onclick: event => {
+      event.currentTarget.closest('.draft-actions').before(mediaEditor(draft, media => update({ media }, 'Медіа-план збережено.')));
+      event.currentTarget.remove();
+    } }, 'Додати медіа'));
+  }
   if (actions.length) actionBar = h('div', { class: 'draft-actions' }, actions);
 
   fill(
-    h('div', { class: 'post-meta' },
+    // Header: which draft, where it goes and where it stands; then quieter details.
+    h('header', { class: 'draft-head' },
       numberLink('drafts', draft.id),
       badge(DRAFT[draft.status] ?? draft.status, DRAFT_KIND[draft.status]),
-      badge(PLATFORM_LABEL[draft.platform] ?? draft.platform, 'running'),
-      h('span', {}, draft.account ? `@${draft.account}` : 'акаунт не вибрано'),
+      h('span', { class: 'draft-target' }, PLATFORM_LABEL[draft.platform] ?? draft.platform,
+        h('span', { class: 'muted' }, ' · '), draft.account ? `@${draft.account}` : 'акаунт не вибрано')),
+    h('div', { class: 'post-meta' },
       draft.persona && h('span', {}, `персона ${draft.persona}`),
       h('span', {}, draft.created_by === 'user' ? 'вручну' : 'від ШІ'),
       h('span', {}, when(draft.updated_at)),
@@ -1624,7 +1634,7 @@ function renderContentDraft(draft) {
     draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
     draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
     draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
-    (draft.media.length || open) && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+    draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
     draft.revision_count > 1 && revisionHistory(draft),
     draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
     draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
