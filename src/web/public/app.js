@@ -1624,12 +1624,78 @@ function renderContentDraft(draft) {
     draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
     draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
     draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
+    (draft.media.length || open) && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
     draft.revision_count > 1 && revisionHistory(draft),
     draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
     draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
     sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
     actionBar,
   );
+  return node;
+}
+
+const MEDIA_KIND = { image: 'картинка', screenshot: 'скрін', slide: 'слайд', video: 'відео' };
+const MEDIA_STATUS = { todo: 'треба зробити', ready: 'готово' };
+/** A media item as draft_update takes it (no position, no empty file). */
+const mediaItem = ({ kind, description, status, file }) => ({ kind, description, status, ...(file ? { file } : {}) });
+
+/** The ordered images / carousel slides of a draft, with status; editable while the draft is open. */
+function mediaPlan(draft, { editable, save }) {
+  const node = h('div', { class: 'media-plan stack' });
+  const summary = draft.media_summary;
+  const header = h('div', { class: 'row between' },
+    h('strong', {}, 'Медіа', summary ? ` · ${summary.ready}/${summary.total} готово${summary.carousel ? ' · карусель' : ''}` : ''),
+    editable && h('button', { class: 'small', onclick: () => node.replaceWith(mediaEditor(draft, save)) },
+      draft.media.length ? 'Редагувати медіа' : 'Додати медіа'));
+  const toggle = item => save(draft.media.map(entry => mediaItem(entry.position === item.position
+    ? { ...entry, status: entry.status === 'ready' ? 'todo' : 'ready' } : entry)));
+  const rows = draft.media.map(item => h('li', { class: 'media-item' },
+    h('div', { class: 'post-meta' },
+      badge(MEDIA_KIND[item.kind] ?? item.kind, 'running'),
+      badge(MEDIA_STATUS[item.status] ?? item.status, item.status === 'ready' ? 'success' : 'draft'),
+      item.file && (safeLink(item.file, 'файл ↗') ?? h('span', { class: 'mono' }, item.file)),
+      editable && h('button', { class: 'small ghost', onclick: () => toggle(item) }, item.status === 'ready' ? 'Ще не готово' : 'Готово')),
+    h('div', { class: 'preserve' }, item.description)));
+  node.append(header, rows.length ? h('ol', { class: 'media-list' }, rows) : h('p', { class: 'muted' }, 'Картинок чи слайдів ще не заплановано.'));
+  return node;
+}
+
+/** Edit the whole plan: order, kind, what it shows, status, file. */
+function mediaEditor(draft, save) {
+  const items = draft.media.map(mediaItem);
+  const node = h('div', { class: 'media-plan stack' });
+  const render = () => {
+    const rows = items.map((item, index) => {
+      const set = key => event => { items[index][key] = event.target.value; };
+      const move = delta => () => {
+        const target = index + delta;
+        if (target < 0 || target >= items.length) return;
+        [items[index], items[target]] = [items[target], items[index]];
+        render();
+      };
+      return h('li', { class: 'media-item stack' },
+        h('div', { class: 'row' },
+          h('select', { onchange: set('kind'), 'aria-label': 'Тип' },
+            Object.entries(MEDIA_KIND).map(([value, text]) => h('option', { value, selected: value === item.kind }, text))),
+          h('select', { onchange: set('status'), 'aria-label': 'Статус' },
+            Object.entries(MEDIA_STATUS).map(([value, text]) => h('option', { value, selected: value === item.status }, text))),
+          h('button', { class: 'small ghost', onclick: move(-1), disabled: index === 0, title: 'Вище' }, '↑'),
+          h('button', { class: 'small ghost', onclick: move(1), disabled: index === items.length - 1, title: 'Нижче' }, '↓'),
+          h('button', { class: 'small ghost', onclick: () => { items.splice(index, 1); render(); }, title: 'Прибрати' }, '✕')),
+        h('textarea', { class: 'media-description', placeholder: 'Що на ньому (і текст слайда)', oninput: set('description') }, item.description),
+        h('input', { type: 'text', placeholder: 'Файл або посилання (необовʼязково)', value: item.file ?? '', oninput: set('file') }));
+    });
+    node.replaceChildren(
+      h('strong', {}, 'Медіа-план'),
+      h('p', { class: 'muted' }, 'Порядок = порядок картинок або слайдів каруселі.'),
+      rows.length ? h('ol', { class: 'media-list' }, rows) : h('p', { class: 'muted' }, 'Порожньо.'),
+      h('div', { class: 'row between' },
+        h('button', { class: 'small', onclick: () => { items.push({ kind: items.at(-1)?.kind ?? 'image', description: '', status: 'todo' }); render(); } }, '+ Додати'),
+        h('div', { class: 'row' },
+          h('button', { class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+          h('button', { class: 'primary', onclick: () => save(items.map(item => mediaItem({ ...item, description: item.description.trim(), file: item.file?.trim() }))) }, 'Зберегти'))));
+  };
+  render();
   return node;
 }
 

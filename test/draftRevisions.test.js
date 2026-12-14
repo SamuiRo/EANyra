@@ -155,6 +155,41 @@ test('the three review actions: send back with a note, approve with an edit, rej
   assert.deepEqual((await content.voiceSamples({ persona: 'example-hidden' })).feedback, []);
 });
 
+test('a draft keeps an ordered media plan: kind, what it shows, status and file', async t => {
+  const { content } = await fixture(t);
+  const plain = await content.createDraft({ platform: 'twitter', account: 'example_brand', text: 'No pictures.' });
+  assert.deepEqual(plain.media, []);
+  assert.equal(plain.media_summary, undefined);
+
+  const draft = await content.createDraft({
+    platform: 'linkedin', account: 'example_brand_li', text: 'Five lessons from example-tool.',
+    media: [
+      { kind: 'slide', description: 'Cover: five lessons' },
+      { kind: 'slide', description: 'Lesson 1', status: 'ready', file: 'example-carousel/02.png' },
+      { description: 'Screenshot of the dashboard' },
+    ],
+  });
+  assert.deepEqual(draft.media.map(m => [m.position, m.kind, m.status, m.file]), [
+    [1, 'slide', 'todo', null], [2, 'slide', 'ready', 'example-carousel/02.png'], [3, 'image', 'todo', null],
+  ]);
+  assert.deepEqual(draft.media_summary, { total: 3, ready: 1, todo: 2, carousel: true });
+
+  // draft_update replaces the whole list: reorder, mark ready, attach a file.
+  const updated = await content.updateDraft(draft.id, { media: [
+    { kind: 'slide', description: 'Lesson 1', status: 'ready', file: 'example-carousel/02.png' },
+    { kind: 'slide', description: 'Cover: five lessons', status: 'ready', file: 'https://example.com/cover.png' },
+  ] }, AUTHOR);
+  assert.deepEqual(updated.media.map(m => m.description), ['Lesson 1', 'Cover: five lessons']);
+  assert.deepEqual(updated.media_summary, { total: 2, ready: 2, todo: 0, carousel: true });
+  assert.equal(updated.revision_count, 1, 'a media change is not a text revision');
+  assert.deepEqual((await content.updateDraft(draft.id, { media: [] }, AUTHOR)).media, []);
+
+  await assert.rejects(content.updateDraft(draft.id, { media: [{ description: '  ' }] }), /description says what/);
+  await assert.rejects(content.updateDraft(draft.id, { media: [{ kind: 'gif', description: 'x' }] }), /kind must be one of/);
+  await assert.rejects(content.updateDraft(draft.id, { media: [{ description: 'x', status: 'done' }] }), /status must be todo or ready/);
+  await assert.rejects(content.updateDraft(draft.id, { media: Array.from({ length: 21 }, () => ({ description: 'x' })) }), /at most 20/);
+});
+
 test('drafts written before revisions existed get their current text as an imported revision', async t => {
   const sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
   t.after(() => sequelize.close());

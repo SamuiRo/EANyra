@@ -6,7 +6,7 @@ import { PLATFORM_CATALOG, MANUAL_METRICS_PLATFORMS } from '../../../platforms/c
 import * as mcpDb from '../db.js';
 import { loadPersonas } from '../personas.js';
 import { loadGlobalContext } from '../context.js';
-import { ContentService, DRAFT_STATUSES } from '../../services/ContentService.js';
+import { ContentService, DRAFT_STATUSES, MEDIA_KINDS, MEDIA_STATUSES } from '../../services/ContentService.js';
 import { mcpExecutor } from '../../services/sql.js';
 
 /**
@@ -19,6 +19,21 @@ import { mcpExecutor } from '../../services/sql.js';
  *   draft_prepare_telegram — turn a Telegram draft into a publishable request
  *   draft_mark_published   — record a post the author published (X, LinkedIn)
  */
+
+/** The media plan of a draft, shared by draft_create and draft_update. */
+const MEDIA_PLAN = {
+  type: 'array',
+  description: 'Media plan, in order (first = first image or carousel slide). Replaces the whole list; [] clears it.',
+  items: {
+    type: 'object', required: ['description'],
+    properties: {
+      kind: { type: 'string', enum: MEDIA_KINDS, description: 'image, screenshot, slide (a page of a PDF carousel) or video. Default image.' },
+      description: { type: 'string', minLength: 1, maxLength: 2000, description: 'What it shows (and the text on a slide).' },
+      status: { type: 'string', enum: MEDIA_STATUSES, description: 'todo (still to make, default) or ready.' },
+      file: { type: 'string', maxLength: 1000, description: 'File path or URL once it exists.' },
+    },
+  },
+};
 
 const PUBLISHING_PLATFORMS = Object.values(PLATFORM_CATALOG).filter(p => p.output === 'posts').map(p => p.id);
 
@@ -98,7 +113,8 @@ export function buildContentTools({ publications, content = createContentService
         'Creating a draft never publishes anything. X and LinkedIn drafts are always published by the ' +
         'author manually; Telegram drafts can be published with draft_prepare_telegram + telegram_post_publish ' +
         'after approval. Write one draft per platform version. Refer to a draft as #<id> when talking to ' +
-        'the author: the web UI shows that number on every draft and opens it at #drafts/<id>.',
+        'the author: the web UI shows that number on every draft and opens it at #drafts/<id>. Plan the visuals ' +
+        'in media (ordered images, screenshots or carousel slides, each with what it shows), not in notes.',
       inputSchema: {
         type: 'object', required: ['platform', 'text'],
         properties: {
@@ -107,7 +123,8 @@ export function buildContentTools({ publications, content = createContentService
           persona: { type: 'string', minLength: 1, description: 'Persona slug when no single account is chosen yet.' },
           text: { type: 'string', minLength: 1, maxLength: 20000, description: 'Exact post text.' },
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Source signals used for this post.' },
-          notes: { type: 'string', maxLength: 4000, description: 'Rationale, alternatives, hashtags or media to attach.' },
+          notes: { type: 'string', maxLength: 4000, description: 'Rationale, alternatives or hashtags.' },
+          media: MEDIA_PLAN,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -136,7 +153,8 @@ export function buildContentTools({ publications, content = createContentService
       description: 'Read one draft with its source signals, Telegram delivery state, discard_reason, revisions ' +
         '(every text it had, oldest first: author "agent" = written through MCP, "author" = edited or published by ' +
         'the author, "unknown" = before revisions were kept) and reviews (the author\'s decisions in the web UI, oldest ' +
-        'first: action discard / changes / approve, note, and the text they were about).',
+        'first: action discard / changes / approve, note, and the text they were about) and the media plan ' +
+        '(media: position, kind, description, status todo/ready, file; media_summary).',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),
@@ -145,6 +163,7 @@ export function buildContentTools({ publications, content = createContentService
       name: 'draft_update',
       description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. ' +
         'Changing the text of a needs_changes draft sends it back to the author as draft. ' +
+        'media replaces the whole media plan (to mark one item ready or attach its file, send the full list back). ' +
         'Every text change is kept as a revision (draft_get). With status "discarded", pass reason when the author said ' +
         'why the draft does not work: context_get returns it as an anti-example of the persona\'s voice. Published drafts cannot change.',
       inputSchema: {
@@ -156,6 +175,7 @@ export function buildContentTools({ publications, content = createContentService
           status: { type: 'string', enum: ['draft', 'approved', 'discarded'] },
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
           reason: { type: 'string', maxLength: 2000, description: 'Why the author rejected it (with status "discarded"), in their words.' },
+          media: MEDIA_PLAN,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

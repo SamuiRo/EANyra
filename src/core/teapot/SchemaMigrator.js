@@ -243,6 +243,14 @@ const migrations = [
       await addIndexIfMissing(queryInterface, 'draft_reviews', 'draft_reviews_draft_id', ['draft_id'], transaction);
     },
   },
+  {
+    name: '20261214_draft_media',
+    async up({ queryInterface, transaction }) {
+      // The media plan of a draft: an ordered JSON list of images, screenshots
+      // and carousel slides, each with what it shows and whether it is ready.
+      await addColumnIfMissing(queryInterface, 'drafts', 'media', { type: DataTypes.TEXT, allowNull: true }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

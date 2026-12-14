@@ -198,6 +198,12 @@ test('MCP resolves a persona from the target account and scopes posts to it', { 
   assert.deepEqual((await call('drafts_list', { status: 'needs_changes' })).body.map(d => d.id), [backId]);
   assert.deepEqual((await call('context_get', { account: 'telegram/brand_channel' })).body.voice_samples.edits, [],
     'with an account only its platform is sampled');
+  // The media plan goes in and comes back through MCP, in order.
+  const withMedia = (await call('draft_create', { platform: 'twitter', account: 'twitter/business', text: 'Carousel post',
+    media: [{ kind: 'slide', description: 'Cover' }, { kind: 'slide', description: 'Step 1', status: 'ready' }] })).body;
+  assert.deepEqual(withMedia.media.map(m => [m.position, m.description, m.status]), [[1, 'Cover', 'todo'], [2, 'Step 1', 'ready']]);
+  const invalid = await client.callTool({ name: 'draft_update', arguments: { id: withMedia.id, media: [{ kind: 'gif', description: 'x' }] } });
+  assert.equal(invalid.isError, true);
   const revisions = (await call('draft_get', { id: editedId })).body.revisions;
   assert.deepEqual(revisions.map(r => r.author), ['agent', 'author']);
   assert.equal((await call('context_get', { account: 'telegram/brand_channel' })).body.persona.slug, 'brand');

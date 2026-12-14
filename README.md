@@ -457,7 +457,9 @@ one-time access token; the page then offers to create the vault.
   Three review actions, each with a text field: «Відхилити…» (with the
   reason), «Потрібні правки…» (back to the agent with what to fix) and
   «Схвалити з правкою…»; the agent gets them through `draft_get` and
-  `context_get`.
+  `context_get`. A draft's media plan (ordered images, screenshots or carousel
+  slides with status todo/ready and an optional file) is shown and edited on
+  the card.
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.

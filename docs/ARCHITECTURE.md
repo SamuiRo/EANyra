@@ -507,7 +507,10 @@ Posts prepared by the agent (`created_by: ai`) or the author (`user`):
 `telegram_outbox` request (`draft-<id>-<text hash>`, so preparing the same text
 twice is idempotent). A sent outbox request marks its draft published; any
 publication marks the draft's signals `used_for_content`. `discard_reason`
-holds why the author rejected a draft.
+holds why the author rejected a draft. `media` is the draft's media plan, a
+JSON list in order of `{ kind (image, screenshot, slide, video), description,
+status (todo, ready), file? }`, validated by `ContentService` (at most 20)
+and returned with `position` and `media_summary`.
 
 #### `draft_revisions`
 

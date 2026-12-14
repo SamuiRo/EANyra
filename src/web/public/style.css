@@ -150,6 +150,9 @@ tr.clickable:hover td { background: var(--surface-2); }
 .draft textarea { min-height: 140px; }
 .draft textarea.review-note { min-height: 70px; }
 .review { border-left: 3px solid var(--accent); padding-left: 10px; }
+.media-plan { border-top: 1px solid var(--border); padding-top: 8px; }
+.media-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.draft textarea.media-description { min-height: 56px; }
 .counter.over { color: var(--err); font-weight: 600; }
 .plan-due { display: grid; gap: 6px; }
 .context-layout { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }

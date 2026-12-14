@@ -7,6 +7,29 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.6.0 — 2026-12-14
+
+A draft carries its media plan, so the visuals no longer get lost in notes.
+
+### Added
+
+- **Media plan of a draft.** `draft_create` and `draft_update` take `media`:
+  an ordered list of `{ kind, description, status, file? }` (`kind`: `image`,
+  `screenshot`, `slide` for a page of a PDF carousel, `video`; `status`:
+  `todo` or `ready`; `file`: a path or URL once it exists; up to 20 items).
+  `draft_update` replaces the whole list. Drafts return `media` with
+  `position` (1 = first image or slide) and `media_summary` (`total`, `ready`,
+  `todo`, `carousel`). Another tool (for example a carousel renderer) can read
+  the plan with `draft_get` by draft id and write files back the same way.
+- **Web UI.** The draft card shows «Медіа · 1/3 готово · карусель» with each
+  item, a «Готово» / «Ще не готово» toggle and an editor (add, reorder,
+  remove, kind, status, file).
+
+### Upgrading
+
+The migration `20261214_draft_media` adds the column `drafts.media` on start.
+Existing drafts have an empty plan; media described in `notes` stays there.
+
 ## 5.5.0 — 2026-12-14
 
 Three review actions on a draft card, so the author's decisions reach the

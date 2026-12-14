@@ -26,6 +26,10 @@ export { parseFrequency };
 export const DRAFT_STATUSES = ['draft', 'needs_changes', 'approved', 'published', 'discarded'];
 /** Drafts still waiting for a decision or a revision. */
 const OPEN_STATUSES = ['draft', 'needs_changes', 'approved'];
+/** What a media item of a draft is, and whether it still has to be made. */
+export const MEDIA_KINDS = ['image', 'screenshot', 'slide', 'video'];
+export const MEDIA_STATUSES = ['todo', 'ready'];
+const MAX_MEDIA = 20;
 /** The author's three review actions in the web UI. */
 export const REVIEW_ACTIONS = ['discard', 'changes', 'approve'];
 /** Who wrote a revision: the agent (MCP), the author (web UI, publication) or unknown (before v5.3.0). */
@@ -59,16 +63,18 @@ export class ContentService {
 
   // ── Drafts ────────────────────────────────────────────────────────────────
 
-  async createDraft({ platform, account, persona, text, signal_ids = [], notes = null, created_by = 'ai' }) {
+  async createDraft({ platform, account, persona, text, signal_ids = [], notes = null, media = [], created_by = 'ai' }) {
     const target = await this.#resolveTarget({ platform, account, persona });
     const body = assertText(text, target.platform);
+    const plan = normalizeMedia(media);
     const signals = await this.#assertSignals(signal_ids);
     const ts = this.#ts();
     if (!['ai', 'user'].includes(created_by)) throw new Error('created_by must be ai or user.');
     const { lastID } = await this.db.run(
-      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`,
-      [target.persona, target.platform, target.account, body, JSON.stringify(signals), notes, created_by, ts, ts],
+      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, media, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
+      [target.persona, target.platform, target.account, body, JSON.stringify(signals), notes,
+        plan.length ? JSON.stringify(plan) : null, created_by, ts, ts],
     );
     await this.#addRevision(lastID, body, created_by === 'user' ? 'author' : 'agent', 'created', ts);
     return this.getDraft(lastID);
@@ -123,7 +129,7 @@ export class ContentService {
    * `scope` tells who changes the text: the author's web UI (`{ author: true }`)
    * or an agent. Every text change is kept as a revision.
    */
-  async updateDraft(id, { text, notes, status, signal_ids, reason }, scope) {
+  async updateDraft(id, { text, notes, status, signal_ids, reason, media }, scope) {
     const draft = await this.getDraft(id);
     if (draft.status === 'published') throw new Error('A published draft cannot be changed.');
     if (status !== undefined && !['draft', 'approved', 'discarded'].includes(status)) {
@@ -144,6 +150,11 @@ export class ContentService {
     // A draft taken back from the rejected ones is no longer an anti-example.
     else if (status !== undefined && status !== 'discarded' && draft.status === 'discarded') fields.push('discard_reason = NULL');
     if (notes !== undefined) { fields.push('notes = ?'); params.push(notes); }
+    if (media !== undefined) {
+      const plan = normalizeMedia(media);
+      fields.push('media = ?');
+      params.push(plan.length ? JSON.stringify(plan) : null);
+    }
     if (status !== undefined) { fields.push('status = ?'); params.push(status); }
     // The agent's revision of a draft the author sent back goes to review again.
     else if (changedText && !scope?.author && draft.status === 'needs_changes') fields.push("status = 'draft'");
@@ -756,6 +767,7 @@ function formatDraft(row) {
     status: row.status,
     signal_ids: parseJson(row.signal_ids, []),
     notes: row.notes,
+    ...describeMedia(parseJson(row.media, [])),
     ...(row.discard_reason ? { discard_reason: row.discard_reason } : {}),
     ...(row.status === 'needs_changes' && row.review_feedback ? { review_feedback: row.review_feedback } : {}),
     revision_count: Number(row.revision_count ?? 0),
@@ -778,6 +790,41 @@ function formatDraft(row) {
     } : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
+  };
+}
+
+/**
+ * Validate a media plan: an ordered list of { kind, description, status, file? }.
+ * The order of the list is the order of the images or carousel slides.
+ */
+function normalizeMedia(media) {
+  if (media === null || media === undefined) return [];
+  if (!Array.isArray(media)) throw new Error('media must be a list.');
+  if (media.length > MAX_MEDIA) throw new Error(`media can hold at most ${MAX_MEDIA} items.`);
+  return media.map((item, index) => {
+    const where = `media[${index + 1}]`;
+    if (!item || typeof item !== 'object') throw new Error(`${where} must be an object.`);
+    const kind = item.kind ?? 'image';
+    if (!MEDIA_KINDS.includes(kind)) throw new Error(`${where}.kind must be one of ${MEDIA_KINDS.join(', ')}.`);
+    const status = item.status ?? 'todo';
+    if (!MEDIA_STATUSES.includes(status)) throw new Error(`${where}.status must be todo or ready.`);
+    const description = typeof item.description === 'string' ? item.description.trim() : '';
+    if (!description) throw new Error(`${where}.description says what the image or slide shows.`);
+    if (description.length > 2000) throw new Error(`${where}.description is longer than 2000 characters.`);
+    const file = typeof item.file === 'string' && item.file.trim() ? item.file.trim() : null;
+    if (file && file.length > 1000) throw new Error(`${where}.file is longer than 1000 characters.`);
+    return { kind, description, status, ...(file ? { file } : {}) };
+  });
+}
+
+/** The stored plan with positions (1 = first image or slide) and a short summary. */
+function describeMedia(plan) {
+  const media = plan.map((item, index) => ({ position: index + 1, file: null, ...item }));
+  if (!media.length) return { media };
+  const ready = media.filter(item => item.status === 'ready').length;
+  return {
+    media,
+    media_summary: { total: media.length, ready, todo: media.length - ready, carousel: media.some(item => item.kind === 'slide') },
   };
 }
 
