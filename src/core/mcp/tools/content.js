@@ -115,7 +115,9 @@ export function buildContentTools({ publications, content = createContentService
     },
     {
       name: 'drafts_list',
-      description: 'List drafts, newest and approved first. Filter by status (draft, approved, published, discarded), persona, platform or account. Check this before writing so you do not duplicate a waiting draft.',
+      description: 'List drafts, newest and approved first. Filter by status (draft, needs_changes, approved, published, discarded), persona, platform or account. ' +
+        'Check this before writing so you do not duplicate a waiting draft. needs_changes: the author sent the draft back; ' +
+        'review_feedback says what to fix: revise it with draft_update first.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -131,9 +133,10 @@ export function buildContentTools({ publications, content = createContentService
     },
     {
       name: 'draft_get',
-      description: 'Read one draft with its source signals, Telegram delivery state, discard_reason and revisions ' +
+      description: 'Read one draft with its source signals, Telegram delivery state, discard_reason, revisions ' +
         '(every text it had, oldest first: author "agent" = written through MCP, "author" = edited or published by ' +
-        'the author, "unknown" = before revisions were kept).',
+        'the author, "unknown" = before revisions were kept) and reviews (the author\'s decisions in the web UI, oldest ' +
+        'first: action discard / changes / approve, note, and the text they were about).',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),
@@ -141,6 +144,7 @@ export function buildContentTools({ publications, content = createContentService
     {
       name: 'draft_update',
       description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. ' +
+        'Changing the text of a needs_changes draft sends it back to the author as draft. ' +
         'Every text change is kept as a revision (draft_get). With status "discarded", pass reason when the author said ' +
         'why the draft does not work: context_get returns it as an anti-example of the persona\'s voice. Published drafts cannot change.',
       inputSchema: {

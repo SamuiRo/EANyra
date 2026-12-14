@@ -23,7 +23,11 @@ import { parseFrequency } from '../../shared/frequency.js';
 
 export { parseFrequency };
 
-export const DRAFT_STATUSES = ['draft', 'approved', 'published', 'discarded'];
+export const DRAFT_STATUSES = ['draft', 'needs_changes', 'approved', 'published', 'discarded'];
+/** Drafts still waiting for a decision or a revision. */
+const OPEN_STATUSES = ['draft', 'needs_changes', 'approved'];
+/** The author's three review actions in the web UI. */
+export const REVIEW_ACTIONS = ['discard', 'changes', 'approve'];
 /** Who wrote a revision: the agent (MCP), the author (web UI, publication) or unknown (before v5.3.0). */
 export const REVISION_AUTHORS = ['agent', 'author', 'unknown'];
 const SAMPLE_TEXT = 1500;
@@ -77,6 +81,8 @@ export class ContentService {
     const draft = formatDraft(row);
     draft.revisions = await this.db.all(
       'SELECT id, author, kind, text, created_at FROM draft_revisions WHERE draft_id = ? ORDER BY id', [draft.id]);
+    draft.reviews = await this.db.all(
+      'SELECT id, action, note, text, created_at FROM draft_reviews WHERE draft_id = ? ORDER BY id', [draft.id]);
     if (draft.signal_ids.length) {
       draft.signals = await this.db.all(
         `SELECT id, source, signal_type, title, url, used_for_content FROM signals WHERE id IN (${draft.signal_ids.map(() => '?').join(', ')})`,
@@ -106,7 +112,7 @@ export class ContentService {
     if (account) { conds.push('d.account = ?'); params.push(account); }
     const rows = await this.db.all(
       `${DRAFT_SELECT} ${conds.length ? `WHERE ${conds.join(' AND ')}` : ''}
-       ORDER BY CASE d.status WHEN 'approved' THEN 0 WHEN 'draft' THEN 1 WHEN 'published' THEN 2 ELSE 3 END, d.updated_at DESC
+       ORDER BY CASE d.status WHEN 'approved' THEN 0 WHEN 'needs_changes' THEN 1 WHEN 'draft' THEN 1 WHEN 'published' THEN 2 ELSE 3 END, d.updated_at DESC
        LIMIT ?`,
       [...params, Math.min(Math.max(limit, 1), 200)],
     );
@@ -139,6 +145,8 @@ export class ContentService {
     else if (status !== undefined && status !== 'discarded' && draft.status === 'discarded') fields.push('discard_reason = NULL');
     if (notes !== undefined) { fields.push('notes = ?'); params.push(notes); }
     if (status !== undefined) { fields.push('status = ?'); params.push(status); }
+    // The agent's revision of a draft the author sent back goes to review again.
+    else if (changedText && !scope?.author && draft.status === 'needs_changes') fields.push("status = 'draft'");
     if (signal_ids !== undefined) { fields.push('signal_ids = ?'); params.push(JSON.stringify(await this.#assertSignals(signal_ids))); }
     if (!fields.length) return draft;
     const ts = this.#ts();
@@ -146,6 +154,38 @@ export class ContentService {
     params.push(ts);
     await this.db.run(`UPDATE drafts SET ${fields.join(', ')} WHERE id = ?`, [...params, draft.id]);
     if (changedText) await this.#addRevision(draft.id, text, scope?.author ? 'author' : 'agent', 'edit', ts);
+    return this.getDraft(draft.id);
+  }
+
+  /**
+   * The author's review in the web UI (never an agent):
+   *   discard — reject; `note` is the reason (an anti-example of the voice);
+   *   changes — send back to the agent; `note` says what to fix;
+   *   approve — approve, after replacing the text with `text` when given
+   *             (the agent's text → the author's text is a voice sample).
+   * Every review is kept with the text it was about (draft_get → reviews).
+   */
+  async reviewDraft(id, { action, note, text } = {}) {
+    if (!REVIEW_ACTIONS.includes(action)) throw new Error(`action must be one of ${REVIEW_ACTIONS.join(', ')}.`);
+    const draft = await this.getDraft(id);
+    if (!OPEN_STATUSES.includes(draft.status)) throw new Error(`Draft ${draft.id} is ${draft.status}; only open drafts can be reviewed.`);
+    const comment = typeof note === 'string' && note.trim() ? assertReason(note) : null;
+    if (action === 'changes' && !comment) throw new Error('Say what to change: the note goes back to the agent.');
+    if (action !== 'approve' && text !== undefined) throw new Error('text is only taken with approve.');
+    const sending = draft.telegram?.status && !['draft', 'failed'].includes(draft.telegram.status);
+    if (sending) throw new Error('This draft is already being sent to Telegram; it can no longer be reviewed.');
+    const newText = action === 'approve' && text !== undefined && text !== draft.text ? assertText(text, draft.platform) : null;
+
+    const ts = this.#ts();
+    await this.db.run('INSERT INTO draft_reviews (draft_id, action, note, text, created_at) VALUES (?, ?, ?, ?, ?)',
+      [draft.id, action, comment, draft.text, ts]);
+    if (newText !== null) {
+      await this.db.run('UPDATE drafts SET text = ? WHERE id = ?', [newText, draft.id]);
+      await this.#addRevision(draft.id, newText, 'author', 'edit', ts);
+    }
+    const status = { discard: 'discarded', changes: 'needs_changes', approve: 'approved' }[action];
+    await this.db.run('UPDATE drafts SET status = ?, discard_reason = ?, updated_at = ? WHERE id = ?',
+      [status, action === 'discard' ? comment : null, ts, draft.id]);
     return this.getDraft(draft.id);
   }
 
@@ -266,7 +306,7 @@ export class ContentService {
     const rows = await this.db.all(`
       SELECT d.id, d.text, d.signal_ids, o.receipt FROM drafts d
       JOIN telegram_outbox o ON o.request_id = d.telegram_request_id
-      WHERE d.status IN ('draft', 'approved') AND o.status = 'sent'`);
+      WHERE d.status IN ('draft', 'needs_changes', 'approved') AND o.status = 'sent'`);
     for (const row of rows) {
       const receipt = parseJson(row.receipt, {});
       const ts = receipt.sent_at ?? this.#ts();
@@ -437,7 +477,9 @@ export class ContentService {
           FROM posts WHERE account_id = ? AND is_repost = 0 AND is_reply = 0`,
         [new Date(now - 7 * DAY).toISOString(), new Date(now - 30 * DAY).toISOString(), row.id]) : null;
         const waiting = await this.db.get(
-          "SELECT COUNT(*) AS n FROM drafts WHERE platform = ? AND account = ? AND status IN ('draft', 'approved')",
+          `SELECT SUM(CASE WHEN status IN ('draft', 'approved') THEN 1 ELSE 0 END) AS n,
+                  SUM(CASE WHEN status = 'needs_changes' THEN 1 ELSE 0 END) AS changes
+           FROM drafts WHERE platform = ? AND account = ?`,
           [entry.platform, entry.username],
         );
         const lastPost = stats?.last_post_at ? new Date(stats.last_post_at).getTime() : null;
@@ -463,6 +505,7 @@ export class ContentService {
           posts_last_7_days: Number(stats?.last_7_days ?? 0),
           posts_last_30_days: Number(stats?.last_30_days ?? 0),
           drafts_waiting: Number(waiting?.n ?? 0),
+          drafts_need_changes: Number(waiting?.changes ?? 0),
           ...(PLATFORM_CATALOG[entry.platform].metrics === 'manual'
             ? { data_warning: 'Posts are counted only once recorded: after publishing, enter each post with post_metrics_record (URL and numbers).' }
             : dataAge === null || dataAge > 36 ? { data_warning: 'Collected data is older than 36 hours or missing; recent posts may not be counted. Run scraper_run first.' } : {}),
@@ -480,12 +523,14 @@ export class ContentService {
       .map(item => ({ persona: group.persona?.slug ?? null, ...item })));
     return {
       generated_at: this.now().toISOString(),
-      due_now: due.map(({ persona, account, status, days_since_last_post, drafts_waiting }) =>
-        ({ persona, account, status, days_since_last_post, drafts_waiting })),
+      due_now: due.map(({ persona, account, status, days_since_last_post, drafts_waiting, drafts_need_changes }) =>
+        ({ persona, account, status, days_since_last_post, drafts_waiting, drafts_need_changes })),
       personas: result,
-      next_step: due.length
+      next_step: (result.some(group => group.accounts.some(item => item.drafts_need_changes))
+        ? 'First revise the drafts the author sent back: drafts_list with status needs_changes, fix what review_feedback says, draft_update. '
+        : '') + (due.length
         ? 'For each due account without waiting drafts: context_get with its persona, pick material from signals_get, write in that persona\'s voice and save with draft_create.'
-        : 'Nothing is due. Optionally prepare drafts ahead from unused signals.',
+        : 'Nothing is due. Optionally prepare drafts ahead from unused signals.'),
     };
   }
 
@@ -658,11 +703,18 @@ export async function voiceSamples(db, { persona, platform = null, limit = 5 }) 
     FROM drafts d
     WHERE d.persona = ?${platformCond} AND d.status = 'discarded' AND d.discard_reason IS NOT NULL
     ORDER BY d.updated_at DESC, d.id DESC LIMIT ?`, [...base, cap]);
+  const feedback = await db.all(`
+    SELECT r.draft_id, d.platform, d.account, r.text, r.note, r.created_at AS reviewed_at
+    FROM draft_reviews r JOIN drafts d ON d.id = r.draft_id
+    WHERE d.persona = ?${platformCond} AND r.action = 'changes' AND r.note IS NOT NULL
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ?`, [...base, cap]);
   return {
     edits: edits.slice(0, cap),
     rejected: rejected.map(row => ({ ...row, text: clip(row.text) })),
+    feedback: feedback.map(row => ({ ...row, text: clip(row.text) })),
     how_to_use: 'edits: the agent wrote agent_text, the author changed it to author_text: write like author_text. ' +
       'rejected: drafts the author discarded, with the reason: avoid what the reason names. ' +
+      'feedback: what the author asked to change in a text (note): do not repeat it. ' +
       'These are the author\'s own texts for this persona only.',
   };
 }
@@ -672,7 +724,9 @@ const clip = text => (text.length > SAMPLE_TEXT ? `${text.slice(0, SAMPLE_TEXT)}
 const URGENCY = { overdue: 0, due: 1, on_track: 2, no_target: 3 };
 
 const DRAFT_SELECT = `
-  SELECT d.*, COALESCE(rc.n, 0) AS revision_count, o.status AS telegram_status, o.error AS telegram_error, o.content_hash AS telegram_content_hash,
+  SELECT d.*, COALESCE(rc.n, 0) AS revision_count,
+         (SELECT r.note FROM draft_reviews r WHERE r.draft_id = d.id AND r.action = 'changes' ORDER BY r.id DESC LIMIT 1) AS review_feedback,
+         o.status AS telegram_status, o.error AS telegram_error, o.content_hash AS telegram_content_hash,
          p.likes AS post_likes, p.reposts AS post_reposts, p.replies AS post_replies, p.views AS post_views,
          p.posted_at AS post_posted_at, p.raw_url AS post_raw_url, p.account_id AS post_account_id
   FROM drafts d
@@ -703,6 +757,7 @@ function formatDraft(row) {
     signal_ids: parseJson(row.signal_ids, []),
     notes: row.notes,
     ...(row.discard_reason ? { discard_reason: row.discard_reason } : {}),
+    ...(row.status === 'needs_changes' && row.review_feedback ? { review_feedback: row.review_feedback } : {}),
     revision_count: Number(row.revision_count ?? 0),
     created_by: row.created_by,
     publishing: PLATFORM_CATALOG[row.platform]?.publishing ?? null,

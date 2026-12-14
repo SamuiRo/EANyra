@@ -226,6 +226,23 @@ const migrations = [
       await addColumnIfMissing(queryInterface, 'channel_stats', 'following', { type: DataTypes.INTEGER, allowNull: true }, transaction);
     },
   },
+  {
+    name: '20261214_draft_reviews',
+    async up({ queryInterface, transaction }) {
+      // The author's review of a draft: discard (with the reason), ask for
+      // changes (what to fix) or approve (possibly after an edit). `text` is
+      // the draft text the review was about.
+      await createTableIfMissing(queryInterface, 'draft_reviews', {
+        id:         { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:   { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        action:     { type: DataTypes.STRING(16), allowNull: false },
+        note:       { type: DataTypes.TEXT, allowNull: true },
+        text:       { type: DataTypes.TEXT, allowNull: false },
+        created_at: { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'draft_reviews', 'draft_reviews_draft_id', ['draft_id'], transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

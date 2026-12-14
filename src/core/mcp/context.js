@@ -73,8 +73,9 @@ const contextTools = [
       'personas). When writing for a specific account, pass account (e.g. "twitter/name") or persona. ' +
       'Never mix the voice or projects of different personas. Without arguments the result lists the ' +
       'personas and the active projects. With a persona or account the result also has voice_samples: ' +
-      'the author\'s edits of agent drafts (agent_text → author_text) and drafts they rejected with the reason, ' +
-      'for that persona only (and that account\'s platform). Follow the edits and avoid what was rejected.',
+      'the author\'s edits of agent drafts (agent_text → author_text), drafts they rejected with the reason and ' +
+      'their review feedback (what to change in a text), for that persona only (and that account\'s platform). ' +
+      'Follow the edits and avoid what was rejected or asked to change.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -501,8 +501,8 @@ successful collection clears the error.
 #### `drafts`
 
 Posts prepared by the agent (`created_by: ai`) or the author (`user`):
-`persona`, `platform`, `account`, `text`, `status` (`draft`, `approved`,
-`published`, `discarded`), JSON `signal_ids`, `notes`, `published_url`,
+`persona`, `platform`, `account`, `text`, `status` (`draft`, `needs_changes`,
+`approved`, `published`, `discarded`), JSON `signal_ids`, `notes`, `published_url`,
 `published_at`, and `telegram_request_id` linking a Telegram draft to its
 `telegram_outbox` request (`draft-<id>-<text hash>`, so preparing the same text
 twice is idempotent). A sent outbox request marks its draft published; any
@@ -519,6 +519,16 @@ adds a row only when the text differs. `voiceSamples` (in `ContentService`)
 pairs each draft's latest agent text with the author's later text and lists
 rejected drafts with a reason; `context_get` returns them for one persona as
 `voice_samples`.
+
+#### `draft_reviews`
+
+The author's review decisions from the web UI (`POST /api/drafts/review`,
+`ContentService.reviewDraft`; not an MCP tool, so agents cannot review):
+`draft_id`, `action` (`discard`, `changes`, `approve`), `note`, the `text` the
+review was about and `created_at`. `changes` sets the draft to
+`needs_changes` and its note is the draft's `review_feedback`; an agent text
+change moves it back to `draft`. `approve` may replace the text first (an
+`author` revision). `voiceSamples` lists `changes` notes as `feedback`.
 
 `drafts.post_id` links a published draft to its collected post. After every
 collection run (and when drafts are read) `linkPublishedDrafts` reduces the

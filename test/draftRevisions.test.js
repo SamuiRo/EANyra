@@ -113,6 +113,48 @@ test('voice samples pair the agent\'s text with the author\'s and list rejection
   assert.deepEqual(other.rejected, []);
 });
 
+test('the three review actions: send back with a note, approve with an edit, reject with a reason', async t => {
+  const { content } = await fixture(t);
+  const draft = await content.createDraft({ platform: 'twitter', account: 'example_brand', text: 'We are thrilled to share v3!!!' });
+  await assert.rejects(content.reviewDraft(draft.id, { action: 'changes' }), /Say what to change/);
+  await assert.rejects(content.reviewDraft(draft.id, { action: 'maybe' }), /action must be one of/);
+  await assert.rejects(content.reviewDraft(draft.id, { action: 'changes', note: 'x', text: 'y' }), /only taken with approve/);
+
+  // Needs changes: back to the agent with the note.
+  const sent = await content.reviewDraft(draft.id, { action: 'changes', note: 'Less hype, say what changed.' });
+  assert.equal(sent.status, 'needs_changes');
+  assert.equal(sent.review_feedback, 'Less hype, say what changed.');
+  assert.deepEqual(sent.reviews.map(r => [r.action, r.note, r.text]), [['changes', 'Less hype, say what changed.', 'We are thrilled to share v3!!!']]);
+  assert.deepEqual((await content.listDrafts({ status: 'needs_changes' })).map(d => d.id), [draft.id]);
+  const plan = await content.contentPlan({});
+  const item = plan.personas.flatMap(group => group.accounts).find(entry => entry.account === 'twitter/example_brand');
+  assert.deepEqual([item.drafts_waiting, item.drafts_need_changes], [0, 1]);
+
+  // The agent's revision goes back to review; the author's own edit does not change the status.
+  const revised = await content.updateDraft(draft.id, { text: 'v3: faster sync, smaller install.' }, AGENT);
+  assert.equal(revised.status, 'draft');
+  assert.equal(revised.review_feedback, undefined, 'feedback is shown only while changes are needed');
+
+  // Approve with an edit: the author's text is a revision, so agent → author is a voice sample.
+  const approved = await content.reviewDraft(draft.id, { action: 'approve', text: 'v3: faster sync.', note: 'shorter' });
+  assert.equal(approved.status, 'approved');
+  assert.equal(approved.text, 'v3: faster sync.');
+  assert.deepEqual(approved.revisions.map(r => r.author), ['agent', 'agent', 'author']);
+  const samples = await content.voiceSamples({ persona: 'example-brand' });
+  assert.deepEqual(samples.edits.map(e => [e.agent_text, e.author_text]), [['v3: faster sync, smaller install.', 'v3: faster sync.']]);
+  assert.deepEqual(samples.feedback.map(f => [f.note, f.text]), [['Less hype, say what changed.', 'We are thrilled to share v3!!!']]);
+
+  // Reject with a reason: an anti-example.
+  const other = await content.createDraft({ platform: 'twitter', account: 'example_brand', text: 'Big news soon' });
+  const rejected = await content.reviewDraft(other.id, { action: 'discard', note: 'Teasers without content.' });
+  assert.equal(rejected.status, 'discarded');
+  assert.equal(rejected.discard_reason, 'Teasers without content.');
+  assert.deepEqual((await content.voiceSamples({ persona: 'example-brand' })).rejected.map(r => r.reason), ['Teasers without content.']);
+  await assert.rejects(content.reviewDraft(other.id, { action: 'approve' }), /only open drafts/);
+  // Feedback stays with its persona.
+  assert.deepEqual((await content.voiceSamples({ persona: 'example-hidden' })).feedback, []);
+});
+
 test('drafts written before revisions existed get their current text as an imported revision', async t => {
   const sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
   t.after(() => sequelize.close());

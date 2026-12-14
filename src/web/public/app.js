@@ -357,7 +357,7 @@ const VIEWS = {
         }
         const drafts = (await tool('drafts_list', {
           limit: 200, ...(state.persona ? { persona: state.persona } : {}), ...(state.platform ? { platform: state.platform } : {}),
-        })).filter(d => state.show === 'all' || (state.show === 'active' ? ['draft', 'approved'].includes(d.status) : d.status === state.show));
+        })).filter(d => state.show === 'all' || (state.show === 'active' ? OPEN_DRAFT.includes(d.status) : d.status === state.show));
         list.replaceChildren(...(drafts.length ? drafts.map(renderContentDraft) : [empty('Чернеток немає. Попросіть ШІ написати пост (промпт write_post або content_week) або створіть чернетку вище.')]));
       } catch (error) {
         list.replaceChildren(h('p', { class: 'error' }, error.message));
@@ -379,7 +379,7 @@ const VIEWS = {
     )));
 
     const filters = h('div', { class: 'filters' },
-      selectField('Показати', [['active', 'Чекають рішення'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; showAll(); }),
+      selectField('Показати', [['active', 'Чекають рішення'], ['needs_changes', 'Потрібні правки'], ['published', 'Опубліковані'], ['discarded', 'Відхилені'], ['all', 'Усі']], state.show, v => { state.show = v; showAll(); }),
       selectField('Персона', [['', 'Усі'], ...personas.personas.map(p => [p.slug, p.name])], state.persona, v => { state.persona = v; showAll(); }),
       selectField('Платформа', [['', 'Усі'], ['twitter', 'X'], ['telegram', 'Telegram'], ['linkedin', 'LinkedIn'], ['threads', 'Threads']], state.platform, v => { state.platform = v; showAll(); }),
     );
@@ -1411,8 +1411,30 @@ async function mcpToken(exists) {
 
 const PLAN = { overdue: 'прострочено', due: 'час публікувати', on_track: 'за планом', no_target: 'без цілі' };
 const PLAN_KIND = { overdue: 'error', due: 'stale', on_track: 'ok', no_target: 'skipped' };
-const DRAFT = { draft: 'чернетка', approved: 'схвалено', published: 'опубліковано', discarded: 'відхилено' };
-const DRAFT_KIND = { draft: 'draft', approved: 'running', published: 'success', discarded: 'skipped' };
+const DRAFT = { draft: 'чернетка', needs_changes: 'потрібні правки', approved: 'схвалено', published: 'опубліковано', discarded: 'відхилено' };
+const DRAFT_KIND = { draft: 'draft', needs_changes: 'error', approved: 'running', published: 'success', discarded: 'skipped' };
+/** Drafts that still wait for the author or the agent. */
+const OPEN_DRAFT = ['draft', 'needs_changes', 'approved'];
+
+/** The three review actions: what the field means and what happens. */
+const REVIEW = {
+  approve: {
+    label: 'Схвалити з правкою…', title: 'Схвалити з правкою',
+    hint: 'Виправте текст і схваліть. Пара «було → стало» стане для агента зразком голосу цієї персони.',
+    submit: 'Схвалити', done: 'Схвалено з правкою.', kind: 'primary',
+  },
+  changes: {
+    label: 'Потрібні правки…', title: 'Потрібні правки',
+    hint: 'Що не так або як переписати. Чернетка повернеться агенту з цим відгуком.',
+    placeholder: 'Наприклад: забагато пафосу, коротше, перший рядок — гачок', submit: 'Повернути агенту',
+    done: 'Повернуто агенту.', kind: 'primary', required: true,
+  },
+  discard: {
+    label: 'Відхилити…', title: 'Відхилити з причиною',
+    hint: 'Чому не підходить. Причина стане для агента антиприкладом голосу.',
+    placeholder: 'Наприклад: тема не для цієї персони', submit: 'Відхилити', done: 'Відхилено.', kind: 'danger',
+  },
+};
 const PLATFORM_LABEL = { twitter: 'X', telegram: 'Telegram', linkedin: 'LinkedIn', threads: 'Threads' };
 const LIMIT = { twitter: 280, linkedin: 3000, telegram: 4096, threads: 500 };
 
@@ -1512,7 +1534,7 @@ function renderContentDraft(draft) {
       toast(error.message, 7000);
     }
   };
-  const open = ['draft', 'approved'].includes(draft.status);
+  const open = OPEN_DRAFT.includes(draft.status);
   const sending = draft.telegram && ['sending', 'unknown'].includes(draft.telegram.status);
   const textView = h('div', { class: 'preserve' }, draft.text);
 
@@ -1528,9 +1550,46 @@ function renderContentDraft(draft) {
     area.focus();
   };
 
+  // One of the three review actions, with its text field, in place of the text.
+  const review = action => {
+    const spec = REVIEW[action];
+    const note = h('textarea', { class: 'review-note', placeholder: spec.placeholder ?? 'Коментар (необовʼязково)' });
+    const area = action === 'approve' ? h('textarea', {}, draft.text) : null;
+    const counter = h('span', {});
+    const refresh = () => counter.replaceChildren(area ? lengthCounter(draft.platform, [...area.value].length) : '');
+    area?.addEventListener('input', refresh);
+    refresh();
+    const submit = async () => {
+      if (spec.required && !note.value.trim()) { toast('Напишіть, що змінити.'); note.focus(); return; }
+      try {
+        await api('/api/drafts/review', { method: 'POST', body: {
+          id: draft.id, action, note: note.value, ...(area ? { text: area.value } : {}),
+        } });
+        toast(spec.done);
+        VIEWS.content.reload?.();
+      } catch (error) {
+        toast(error.message, 7000);
+      }
+    };
+    const panel = h('div', { class: 'review stack' },
+      h('strong', {}, spec.title),
+      h('p', { class: 'muted' }, spec.hint),
+      area, area && h('label', { class: 'muted' }, 'Коментар до правки (необовʼязково)'),
+      note,
+      h('div', { class: 'row between' }, counter, h('div', { class: 'row' },
+        h('button', { class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+        h('button', { class: spec.kind, onclick: submit }, spec.submit))));
+    textView.replaceWith(panel);
+    actionBar?.remove();
+    (area ?? note).focus();
+  };
+
   const actions = [];
+  let actionBar = null;
   if (open && !sending) actions.push(h('button', { class: 'small', onclick: edit }, 'Редагувати'));
-  if (draft.status === 'draft') actions.push(h('button', { class: 'small', onclick: () => update({ status: 'approved' }, 'Схвалено.') }, 'Схвалити'));
+  if (['draft', 'needs_changes'].includes(draft.status)) actions.push(h('button', { class: 'small', onclick: () => update({ status: 'approved' }, 'Схвалено.') }, 'Схвалити'));
+  if (open && !sending && draft.status !== 'approved') actions.push(h('button', { class: 'small', onclick: () => review('approve') }, REVIEW.approve.label));
+  if (open && !sending && draft.status !== 'needs_changes') actions.push(h('button', { class: 'small', onclick: () => review('changes') }, REVIEW.changes.label));
   if (draft.status === 'approved') actions.push(h('button', { class: 'small', onclick: () => update({ status: 'draft' }) }, 'Повернути в чернетки'));
   actions.push(h('button', { class: 'small', onclick: () => copyText(draft.text, 'Текст скопійовано') }, 'Копіювати'));
   if (open && draft.publishing === 'manual') {
@@ -1541,7 +1600,8 @@ function renderContentDraft(draft) {
   if (open && draft.platform === 'telegram' && !sending) {
     actions.push(h('button', { class: 'small danger', onclick: () => publishTelegramDraft(draft) }, 'Опублікувати в Telegram…'));
   }
-  if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => update({ status: 'discarded' }, 'Відхилено.') }, 'Відхилити'));
+  if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => review('discard') }, REVIEW.discard.label));
+  if (actions.length) actionBar = h('div', { class: 'draft-actions' }, actions);
 
   fill(
     h('div', { class: 'post-meta' },
@@ -1561,13 +1621,14 @@ function renderContentDraft(draft) {
       h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
     draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
     textView,
+    draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
     draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
     draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
     draft.revision_count > 1 && revisionHistory(draft),
     draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
     draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
     sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
-    actions.length && h('div', { class: 'draft-actions' }, actions),
+    actionBar,
   );
   return node;
 }

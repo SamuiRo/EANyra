@@ -7,6 +7,33 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.5.0 — 2026-12-14
+
+Three review actions on a draft card, so the author's decisions reach the
+agent with words, not just a status.
+
+### Added
+
+- **Review actions in the web UI** («Контент» → draft card), each with a text
+  field: «Відхилити…» (reject with a reason), «Потрібні правки…» (send back
+  to the agent with what to fix) and «Схвалити з правкою…» (edit the text and
+  approve in one step). Quick «Схвалити» stays. Reviews go through the
+  web-only route `POST /api/drafts/review`; agents cannot review drafts.
+- **Status `needs_changes`.** A draft sent back shows «Що виправити: …» and
+  is listed under the filter «Потрібні правки». When the agent changes its
+  text with `draft_update`, it returns to `draft` for review.
+- **For agents.** `drafts_list` filters by `needs_changes`, a sent-back draft
+  carries `review_feedback`, `draft_get` returns `reviews` (action, note and
+  the text it was about), `content_plan_get` counts `drafts_need_changes` and
+  says to revise them first, and `context_get` → `voice_samples.feedback`
+  lists the author's change requests for the persona next to `edits` and
+  `rejected`.
+
+### Upgrading
+
+The migration `20261214_draft_reviews` creates the table `draft_reviews` on
+start. Nothing else to do.
+
 ## 5.4.0 — 2026-12-13
 
 X followers per day, without copying the number by hand.

@@ -454,6 +454,10 @@ one-time access token; the page then offers to create the vault.
   published after confirmation. Every draft shows its number `#N` (the `id`
   agents use); "Перейти до чернетки" or the address `#drafts/N` opens it.
   "Історія версій" shows every text the draft had (AI, your edits, published).
+  Three review actions, each with a text field: «Відхилити…» (with the
+  reason), «Потрібні правки…» (back to the agent with what to fix) and
+  «Схвалити з правкою…»; the agent gets them through `draft_get` and
+  `context_get`.
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.

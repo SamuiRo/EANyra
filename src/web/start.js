@@ -94,6 +94,12 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
       accounts: await accountsFile.list(),
       platforms: Object.values(CATALOG).map(({ id, displayName, session }) => ({ id, displayName, session })),
     }),
+    // ── Draft review (the author only: agents never review their own drafts) ──
+    'POST /api/drafts/review': async ({ body }) => content.reviewDraft(Number(body.id), {
+      action: String(body.action ?? ''),
+      ...(typeof body.note === 'string' ? { note: body.note } : {}),
+      ...(typeof body.text === 'string' ? { text: body.text } : {}),
+    }),
     'POST /api/accounts/save': async ({ body }) => accountsFile.save(body.account ?? {}, { originalKey: body.original_key || undefined }),
     'POST /api/accounts/archive': async ({ body }) => accountsFile.setArchived(String(body.key ?? ''), body.archived !== false),
 

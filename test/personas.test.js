@@ -155,6 +155,10 @@ test('MCP resolves a persona from the target account and scopes posts to it', { 
   await sequelize.query(`INSERT INTO draft_revisions (draft_id, text, author, kind, created_at) VALUES
     (?, 'We are thrilled to ship it!', 'agent', 'created', '2026-12-13T10:00:00Z'),
     (?, 'Shipped it.', 'author', 'edit', '2026-12-13T10:05:00Z')`, { replacements: [editedId, editedId] });
+  // A draft the author sent back with what to change.
+  const [backId] = await sequelize.query(draftSql, { replacements: ['Big launch!!!', 'needs_changes', null], type: 'INSERT' });
+  await sequelize.query(`INSERT INTO draft_reviews (draft_id, action, note, text, created_at)
+    VALUES (?, 'changes', 'Say what launched.', 'Big launch!!!', '2026-12-13T10:10:00Z')`, { replacements: [backId] });
   await sequelize.close();
   const env = { ...process.env, INSTANCE_DIR: dir, DB_PATH: storage, DATA_DIR: dir, ACCOUNTS_CONFIG_PATH: accountsPath,
     CONTEXT_DIR: contextDir, MCP_TRANSPORT: 'stdio', TELEGRAM_BOT_TOKEN: '',
@@ -187,6 +191,11 @@ test('MCP resolves a persona from the target account and scopes posts to it', { 
   const brand = (await call('context_get', { account: 'twitter/business' })).body;
   assert.deepEqual(brand.voice_samples.edits.map(e => [e.agent_text, e.author_text]), [['We are thrilled to ship it!', 'Shipped it.']]);
   assert.deepEqual(brand.voice_samples.rejected.map(r => r.reason), ['No hype.']);
+  assert.deepEqual(brand.voice_samples.feedback.map(f => f.note), ['Say what launched.']);
+  assert.deepEqual(anime.voice_samples.feedback, []);
+  const back = (await call('draft_get', { id: backId })).body;
+  assert.deepEqual([back.status, back.review_feedback, back.reviews.length], ['needs_changes', 'Say what launched.', 1]);
+  assert.deepEqual((await call('drafts_list', { status: 'needs_changes' })).body.map(d => d.id), [backId]);
   assert.deepEqual((await call('context_get', { account: 'telegram/brand_channel' })).body.voice_samples.edits, [],
     'with an account only its platform is sampled');
   const revisions = (await call('draft_get', { id: editedId })).body.revisions;
