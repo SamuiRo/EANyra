@@ -1639,11 +1639,13 @@ function renderContentDraft(draft) {
       draft.post && h('div', { class: 'post-meta' },
         h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
         h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
-      draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
+      draft.status === 'published' && !draft.post && !draft.analytics_snapshots && draft.platform !== 'linkedin'
+        && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
       textView,
       draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
       draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
       draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+      draft.status === 'published' && postAnalyticsSection(draft),
       draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
       draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
       sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
@@ -1810,12 +1812,156 @@ function performanceCard(perf) {
           h('td', {}, `♥ ${fmt(d.likes)} ↻ ${fmt(d.reposts)} 💬 ${fmt(d.replies)}`),
           h('td', {}, ratio(d.vs_median)),
         ))))),
-    ] : empty(perf.published
+    ] : perf.analytics?.length ? null : empty(perf.published
       ? `Опубліковано ${perf.published}, але пости ще не зібрані. Запустіть збір відповідних акаунтів.`
       : 'Ще немає опублікованих чернеток за цей період.'),
     perf.not_yet_collected.length && perf.measured
       ? h('p', { class: 'muted' }, `Ще без метрик: ${perf.not_yet_collected.length} (чекають на збір).`) : null,
+    perf.analytics?.length ? [
+      h('h3', {}, 'Внесена статистика (LinkedIn Post analytics)'),
+      h('p', { class: 'muted' }, 'Останній знімок кожного поста. Порівнюйте пости однакового віку (год після публікації).'),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Пост'), h('th', {}, 'Вихід'), h('th', {}, 'Формат / тест'), h('th', {}, 'Покази'),
+          h('th', {}, 'Залученість'), h('th', {}, 'Год'), h('th', {}, 'Знімків'))),
+        h('tbody', {}, perf.analytics.map(entry => h('tr', {},
+          h('td', { class: 'preserve' }, numberLink('drafts', entry.id), ' ', entry.text.length > 90 ? `${entry.text.slice(0, 90)}…` : entry.text),
+          h('td', {}, entry.published_weekday ? `${entry.published_weekday} ${String(entry.published_hour).padStart(2, '0')}:00` : '—'),
+          h('td', {}, [entry.post_format && (POST_FORMAT[entry.post_format] ?? entry.post_format), entry.test && `${entry.test.variable} = ${entry.test.value ?? '—'}`].filter(Boolean).join(' · ') || '—'),
+          h('td', {}, entry.impressions === null ? '—' : fmt(entry.impressions)),
+          h('td', {}, entry.engagement_rate === null ? '—' : percent(Math.round(entry.engagement_rate * 1000) / 10)),
+          h('td', {}, entry.age_hours ?? '—'),
+          h('td', {}, entry.snapshots))))))] : null,
   );
+}
+
+const POST_COUNTS = [
+  ['impressions', 'Покази'], ['members_reached', 'Охоплення'], ['reactions', 'Реакції'], ['comments', 'Коментарі'],
+  ['reposts', 'Репости'], ['saves', 'Збереження'], ['sends', 'Надсилання'], ['profile_viewers', 'Перегляди профілю'],
+  ['followers_gained', 'Нові фоловери'], ['document_page_views', 'Перегляди сторінок док.'],
+];
+const POST_FORMAT = { text: 'текст', image: 'картинка', document: 'документ (PDF)', video: 'відео', article: 'стаття', poll: 'опитування' };
+const percent = value => value === null || value === undefined ? '—' : `${String(value).replace('.', ',')}%`;
+const localInput = date => {
+  const d = new Date(date);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+/**
+ * "Top demographics" typed one per line: «Seniority: Senior — 31%».
+ * The percent needs a % sign, so values like «2-10 employees» stay whole.
+ */
+function parseDemographics(text) {
+  const rows = [];
+  for (const [index, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = line.match(/^([^:]+):\s*(.+?)(?:\s*[—–-]?\s*(\d+(?:[.,]\d+)?)\s*%)?$/);
+    if (!match) throw new Error(`Демографія, рядок ${index + 1}: напишіть «вимір: значення — 31%».`);
+    rows.push({ dimension: match[1].trim(), value: match[2].trim(), ...(match[3] ? { percent: Number(match[3].replace(',', '.')) } : {}) });
+  }
+  return rows;
+}
+
+/** Hand-entered analytics of a published draft: the latest snapshot, history, and a form for a new one. */
+function postAnalyticsSection(draft) {
+  const node = h('div', { class: 'post-analytics stack' });
+  const body = h('div', { class: 'stack' });
+  const add = h('button', { class: 'small', onclick: () => { body.replaceChildren(postAnalyticsForm(draft, load)); add.remove(); } }, 'Внести знімок…');
+  node.append(h('div', { class: 'row between' },
+    h('strong', {}, 'Статистика поста', draft.analytics_snapshots ? ` · знімків: ${draft.analytics_snapshots}` : ''), add), body);
+
+  async function load() {
+    try {
+      const data = await tool('post_analytics_get', { draft_id: draft.id });
+      node.replaceWith(postAnalyticsSection({ ...draft, analytics_snapshots: data.count, ...data.draft, _data: data }));
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  }
+  const show = data => {
+    const latest = data.latest;
+    if (!latest) { body.replaceChildren(h('p', { class: 'muted' }, 'Ще немає цифр. Внесіть їх з LinkedIn → Post analytics; знімок через 12 год і через 7 днів покаже динаміку.')); return; }
+    const change = key => data.change?.[key] ? ` (${data.change[key] > 0 ? '+' : ''}${fmt(data.change[key])})` : '';
+    // replaceChildren would print false/null as text; h() skips them.
+    body.replaceChildren(...h('div', {},
+      h('div', { class: 'post-meta' },
+        h('span', {}, `станом на ${when(latest.captured_at)}`),
+        latest.age_hours !== null && h('span', {}, `через ${latest.age_hours} год після публікації`),
+        data.draft.post_format && h('span', {}, POST_FORMAT[data.draft.post_format] ?? data.draft.post_format),
+        data.draft.test && h('span', {}, `тест: ${data.draft.test.variable} = ${data.draft.test.value ?? '—'}`)),
+      h('div', { class: 'grid analytics-grid' },
+        ...POST_COUNTS.filter(([key]) => latest[key] !== null).map(([key, label]) => h('div', {},
+          h('div', { class: 'muted' }, label), h('div', { class: 'stat-small' }, fmt(latest[key]), h('span', { class: 'muted' }, change(key))))),
+        latest.out_of_network_pct !== null && h('div', {}, h('div', { class: 'muted' }, 'Поза мережею'), h('div', { class: 'stat-small' }, percent(latest.out_of_network_pct))),
+        latest.engagement_rate !== null && h('div', {}, h('div', { class: 'muted' }, 'Залученість'), h('div', { class: 'stat-small' }, percent(Math.round(latest.engagement_rate * 1000) / 10)))),
+      latest.demographics.length > 0 && h('div', { class: 'post-meta' }, h('span', {}, 'Аудиторія:'),
+        ...latest.demographics.map(row => h('span', {}, `${row.value} ${percent(row.percent)}`))),
+      data.count > 1 && h('details', {},
+        h('summary', {}, `Усі знімки (${data.count})`),
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Коли'), h('th', {}, 'Год'), ...POST_COUNTS.map(([, label]) => h('th', {}, label)), h('th', {}, 'Поза мережею'))),
+          h('tbody', {}, [...data.snapshots].reverse().map(snapshot => h('tr', {},
+            h('td', {}, when(snapshot.captured_at)), h('td', {}, snapshot.age_hours ?? '—'),
+            ...POST_COUNTS.map(([key]) => h('td', {}, snapshot[key] === null ? '—' : fmt(snapshot[key]))),
+            h('td', {}, percent(snapshot.out_of_network_pct)))))))),
+    ).childNodes);
+  };
+  if (draft._data) show(draft._data);
+  else if (draft.analytics_snapshots) tool('post_analytics_get', { draft_id: draft.id }).then(show).catch(error => body.replaceChildren(h('p', { class: 'error' }, error.message)));
+  else show({ latest: null });
+  return node;
+}
+
+function postAnalyticsForm(draft, done) {
+  const now = new Date();
+  const captured = h('input', { type: 'datetime-local', value: localInput(now), max: localInput(now) });
+  const published = h('input', { type: 'datetime-local', value: draft.published_at ? localInput(draft.published_at) : '' });
+  const inputs = Object.fromEntries(POST_COUNTS.map(([key]) => [key, h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' })]));
+  const outside = h('input', { type: 'number', min: '0', max: '100', step: '0.1' });
+  const format = h('select', {}, h('option', { value: '' }, '—'),
+    ...Object.entries(POST_FORMAT).map(([value, label]) => h('option', { value, ...(draft.post_format === value ? { selected: '' } : {}) }, label)));
+  const variable = h('input', { type: 'text', value: draft.test?.variable ?? '', placeholder: 'напр. hashtags' });
+  const value = h('input', { type: 'text', value: draft.test?.value ?? '', placeholder: 'напр. none' });
+  const demographics = h('textarea', { class: 'review-note', placeholder: 'Seniority: Senior — 31%\nCompany size: 2-10 employees — 19%\nIndustry: IT Services — 19%' });
+  const note = h('input', { type: 'text', placeholder: 'необовʼязково' });
+  const submit = async event => {
+    event.preventDefault();
+    try {
+      const numbers = {};
+      for (const [key, input] of Object.entries(inputs)) if (input.value.trim() !== '') numbers[key] = Number(input.value);
+      if (outside.value.trim() !== '') numbers.out_of_network_pct = Number(outside.value.replace(',', '.'));
+      const publishedAt = published.value ? new Date(published.value).toISOString() : null;
+      await tool('post_analytics_record', {
+        draft_id: draft.id, captured_at: new Date(captured.value || now).toISOString(), ...numbers,
+        demographics: parseDemographics(demographics.value),
+        ...(publishedAt && publishedAt !== draft.published_at ? { published_at: publishedAt } : {}),
+        ...(format.value ? { format: format.value } : {}),
+        ...(variable.value.trim() ? { test_variable: variable.value.trim() } : {}),
+        ...(value.value.trim() ? { test_value: value.value.trim() } : {}),
+        ...(note.value.trim() ? { note: note.value.trim() } : {}),
+      });
+      toast('Знімок збережено.');
+      await done();
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  };
+  return h('form', { class: 'stack', onsubmit: submit },
+    h('p', { class: 'muted' }, 'Цифри з LinkedIn → Post analytics. Кожне внесення — новий знімок; порожні поля пропускаються.'),
+    h('div', { class: 'filters' },
+      h('label', {}, 'Коли зчитано', captured),
+      ...POST_COUNTS.map(([key, label]) => h('label', {}, label, inputs[key])),
+      h('label', {}, 'Поза мережею, %', outside)),
+    h('div', { class: 'filters' },
+      h('label', {}, 'Опубліковано', published),
+      h('label', {}, 'Формат', format),
+      h('label', {}, 'Що тестуємо', variable),
+      h('label', {}, 'Значення тесту', value)),
+    h('label', { class: 'field' }, h('span', {}, 'Аудиторія (Top demographics), рядок на пару'), demographics),
+    h('label', { class: 'field' }, h('span', {}, 'Нотатка'), note),
+    h('div', { class: 'row end' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => VIEWS.content.reload?.() }, 'Скасувати'),
+      h('button', { type: 'submit', class: 'primary' }, 'Зберегти знімок')));
 }
 
 const PROFILE_METRIC = [

@@ -7,6 +7,40 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.10.0 — 2026-12-14
+
+Everything LinkedIn's Post analytics shows can be stored, as snapshots in time.
+
+### Added
+
+- **MCP tool `post_analytics_record`.** A snapshot of a published post's
+  analytics: impressions, members reached, out-of-network share, reactions,
+  comments, reposts, saves, sends, profile viewers and followers from the post,
+  document page views, and free "top demographics" pairs (dimension → value →
+  percent). Every call adds a snapshot with the time the numbers were read, so
+  the same post can be entered after 12 hours and after 7 days. Only the draft
+  id is needed (a draft not yet published is marked published, URL optional).
+  The draft can also take its exact publish time, its format (text, image,
+  document, video, article, poll) and what it tests (`test_variable`,
+  `test_value`).
+- **MCP tool `post_analytics_get`.** Every snapshot of a draft with its age
+  after publishing, engagement and engagement rate, demographics and the change
+  from the first snapshot; the publish weekday and hour in local time.
+- **`content_performance_get`** returns `analytics` (latest snapshot per
+  published draft), `analytics_by_format` and `analytics_by_test` (median
+  impressions and engagement rate per value). Drafts with entered analytics are
+  no longer listed as `not_yet_collected`.
+- **`draft_get` / `drafts_list`** return `post_format`, `test` and
+  `analytics_snapshots`.
+- **Web UI.** «Статистика поста» on a published draft: the latest numbers
+  with their change, audience, all snapshots, and a form for a new snapshot
+  (demographics typed one per line, «Seniority: Senior — 31%»). «Що працює»
+  lists the entered posts with weekday and hour, format, test, impressions and
+  engagement.
+- Migration `20261214_post_analytics` (tables `post_metric_snapshots`,
+  `post_metric_demographics`; drafts get `post_format`, `test_variable`,
+  `test_value`).
+
 ## 5.9.0 — 2026-12-14
 
 LinkedIn profile numbers have a home with history instead of a hand-kept table.

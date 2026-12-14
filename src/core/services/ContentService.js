@@ -21,6 +21,9 @@ import { parseJson } from './sql.js';
 import { linkPublishedDrafts, platformIdFromUrl } from './draftLinks.js';
 import { parseFrequency } from '../../shared/frequency.js';
 import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../teapot/repositories/ProfileMetricsRepository.js';
+import {
+  PostAnalyticsRepository, POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK, POST_FORMATS, MAX_DEMOGRAPHICS,
+} from '../teapot/repositories/PostAnalyticsRepository.js';
 
 export { parseFrequency };
 
@@ -294,6 +297,100 @@ export class ContentService {
   }
 
   /**
+   * A snapshot of a published post's analytics, read by the author on the
+   * platform's analytics page (LinkedIn → Post analytics): discovery,
+   * engagement and profile numbers plus free "top demographics" pairs. Every
+   * call adds a snapshot with the time the numbers were read, so the same
+   * post can be entered after 12 hours and after 7 days. A draft that is not
+   * yet published is marked published first (url optional). The draft can
+   * also take its exact publish time, its format and what it tests.
+   */
+  async recordPostAnalytics({
+    draft_id, captured_at = null, url = null, published_at = null, format = null,
+    test_variable = null, test_value = null, demographics = [], note = null, ...values
+  }) {
+    let draft = await this.getDraft(draft_id);
+    if (draft.status === 'discarded') throw new Error('A discarded draft has no post to measure.');
+
+    const numbers = {};
+    for (const key of POST_ANALYTICS_COUNT_KEYS) {
+      const value = values[key];
+      if (value === undefined || value === null) continue;
+      if (!Number.isInteger(value) || value < 0) throw new Error(`${key} must be a whole number of at least 0.`);
+      numbers[key] = value;
+    }
+    const share = values[OUT_OF_NETWORK];
+    if (share !== undefined && share !== null) {
+      if (typeof share !== 'number' || !(share >= 0 && share <= 100)) throw new Error(`${OUT_OF_NETWORK} must be a percent from 0 to 100.`);
+      numbers[OUT_OF_NETWORK] = share;
+    }
+    const pairs = normalizeDemographics(demographics);
+    if (!Object.keys(numbers).length && !pairs.length) {
+      throw new Error(`Give at least one number (${[...POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK].join(', ')}) or demographics.`);
+    }
+
+    const now = this.now();
+    const capturedAt = captured_at === null ? now : parseMoment(captured_at, 'captured_at');
+    if (capturedAt.getTime() > now.getTime() + 5 * 60_000) throw new Error('captured_at is in the future.');
+    let publishedAt = null;
+    if (published_at !== null) {
+      publishedAt = parseMoment(published_at, 'published_at');
+      if (publishedAt.getTime() > capturedAt.getTime()) throw new Error('published_at is after captured_at.');
+    }
+    if (format !== null && !POST_FORMATS.includes(format)) throw new Error(`format must be one of ${POST_FORMATS.join(', ')}.`);
+    const variable = cleanText(test_variable, 'test_variable', 80);
+    const testValue = cleanText(test_value, 'test_value', 200);
+    if (testValue && !variable && !draft.test) throw new Error('test_value needs test_variable: what is being tested (e.g. "posting_time").');
+    const noteText = cleanText(note, 'note', 2000);
+    if (url !== null) assertUrl(url);
+
+    if (draft.status !== 'published') draft = await this.markPublished(draft.id, { url });
+    const ts = this.#ts();
+    const sets = [];
+    const params = [];
+    if (url !== null && !draft.published_url) { sets.push('published_url = ?'); params.push(url); }
+    if (publishedAt) { sets.push('published_at = ?'); params.push(publishedAt.toISOString()); }
+    if (format !== null) { sets.push('post_format = ?'); params.push(format); }
+    if (variable) { sets.push('test_variable = ?'); params.push(variable); }
+    if (testValue) { sets.push('test_value = ?'); params.push(testValue); }
+    if (sets.length) {
+      await this.db.run(`UPDATE drafts SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, [...params, ts, draft.id]);
+      if (url !== null) await linkPublishedDrafts(this.db);
+    }
+    await new PostAnalyticsRepository(this.db).add(draft.id, {
+      captured_at: capturedAt.toISOString(), numbers, demographics: pairs, note: noteText, created_at: ts,
+    });
+    return this.postAnalytics(draft.id);
+  }
+
+  /** Every analytics snapshot of a draft, oldest first, with the change from the first to the last. */
+  async postAnalytics(draftId) {
+    const draft = await this.getDraft(draftId);
+    const snapshots = (await new PostAnalyticsRepository(this.db).forDraft(draft.id))
+      .map(snapshot => describeSnapshot(snapshot, draft.published_at));
+    const [first, last] = [snapshots[0], snapshots.at(-1)];
+    const change = {};
+    if (snapshots.length > 1) {
+      for (const key of [...POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK]) {
+        change[key] = first[key] !== null && last[key] !== null ? round(last[key] - first[key]) : null;
+      }
+    }
+    return {
+      draft: {
+        id: draft.id, persona: draft.persona, platform: draft.platform, account: draft.account, status: draft.status,
+        published_at: draft.published_at, ...publishedLocal(draft.published_at), published_url: draft.published_url,
+        post_format: draft.post_format, test: draft.test,
+      },
+      count: snapshots.length,
+      snapshots,
+      latest: last ?? null,
+      ...(snapshots.length > 1 ? { change } : {}),
+      how_to_read: 'Each snapshot is what the analytics page showed at captured_at; age_hours counts from published_at. ' +
+        'engagement = reactions + comments + reposts + saves + sends; engagement_rate = engagement / impressions.',
+    };
+  }
+
+  /**
    * Profile numbers the author read on the platform's dashboard (LinkedIn:
    * search appearances, profile viewers, post impressions, followers,
    * connections) for one day. Entering the same day again changes only the
@@ -432,6 +529,20 @@ export class ContentService {
       measured.push({ ...draft, score: draft.post.score, account_median: base, vs_median: base ? round(draft.post.score / base) : null });
     }
 
+    // Hand-entered analytics (LinkedIn Post analytics): the latest snapshot per draft.
+    const latestAnalytics = await new PostAnalyticsRepository(this.db).latestFor(drafts.map(row => row.id));
+    const analytics = drafts.filter(row => latestAnalytics.has(row.id)).map(row => {
+      const draft = formatDraft(row);
+      const snapshot = describeSnapshot(latestAnalytics.get(row.id), draft.published_at);
+      return {
+        id: draft.id, persona: draft.persona, platform: draft.platform, account: draft.account,
+        text: draft.text.length > 160 ? `${draft.text.slice(0, 160)}…` : draft.text,
+        published_at: draft.published_at, ...publishedLocal(draft.published_at),
+        post_format: draft.post_format, test: draft.test, snapshots: latestAnalytics.get(row.id).snapshots, ...snapshot,
+      };
+    });
+    const unmatchedWithoutAnalytics = unmatched.filter(entry => !latestAnalytics.has(entry.id));
+
     const signalStats = new Map();
     for (const draft of measured) {
       for (const id of draft.signal_ids) {
@@ -475,10 +586,18 @@ export class ContentService {
           likes: post.likes, reposts: post.reposts, replies: post.replies, views: post.views,
           score: post.score, account_median, vs_median, url: post.raw_url,
         })),
-      not_yet_collected: unmatched,
+      analytics,
+      analytics_by_format: compareBy(analytics, entry => entry.post_format),
+      analytics_by_test: Object.fromEntries([...new Set(analytics.map(entry => entry.test?.variable).filter(Boolean))].map(variable => [
+        variable, compareBy(analytics.filter(entry => entry.test?.variable === variable), entry => entry.test.value),
+      ])),
+      not_yet_collected: unmatchedWithoutAnalytics,
       how_to_read: 'vs_median = draft score / median score of the same account\'s posts in the window ' +
-        '(1.0 = typical, 2.0 = twice as engaging). not_yet_collected drafts have no collected post yet: run ' +
-        'scraper_run for those accounts, or the URL could not be matched (LinkedIn activity links).',
+        '(1.0 = typical, 2.0 = twice as engaging). not_yet_collected drafts have no collected post and no entered ' +
+        'analytics yet: run scraper_run for those accounts, or for LinkedIn ask the author for the Post analytics ' +
+        'numbers and save them with post_analytics_record. analytics holds the latest hand-entered snapshot per ' +
+        'draft (post_analytics_get has every snapshot); compare posts only at a similar age_hours. ' +
+        'analytics_by_test groups posts by what they tested (test.variable → test.value).',
     };
   }
 
@@ -796,6 +915,7 @@ const URGENCY = { overdue: 0, due: 1, on_track: 2, no_target: 3 };
 
 const DRAFT_SELECT = `
   SELECT d.*, COALESCE(rc.n, 0) AS revision_count,
+         (SELECT COUNT(*) FROM post_metric_snapshots s WHERE s.draft_id = d.id) AS analytics_snapshots,
          (SELECT r.note FROM draft_reviews r WHERE r.draft_id = d.id AND r.action = 'changes' ORDER BY r.id DESC LIMIT 1) AS review_feedback,
          o.status AS telegram_status, o.error AS telegram_error, o.content_hash AS telegram_content_hash,
          p.likes AS post_likes, p.reposts AS post_reposts, p.replies AS post_replies, p.views AS post_views,
@@ -804,6 +924,83 @@ const DRAFT_SELECT = `
   LEFT JOIN telegram_outbox o ON o.request_id = d.telegram_request_id
   LEFT JOIN (SELECT draft_id, COUNT(*) AS n FROM draft_revisions GROUP BY draft_id) rc ON rc.draft_id = d.id
   LEFT JOIN posts p ON p.id = d.post_id`;
+
+const ENGAGEMENT = ['reactions', 'comments', 'reposts', 'saves', 'sends'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** A stored snapshot with its age after publishing and engagement. */
+function describeSnapshot(row, publishedAt) {
+  const { id, draft_id: _draft, snapshots: _count, ...numbers } = row;
+  for (const key of [...POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK]) numbers[key] = numbers[key] ?? null;
+  const parts = ENGAGEMENT.map(key => numbers[key]).filter(value => value !== null);
+  const engagement = parts.length ? parts.reduce((sum, value) => sum + value, 0) : null;
+  const captured = new Date(row.captured_at);
+  return {
+    ...(id ? { id } : {}),
+    ...numbers,
+    captured_at: captured.toISOString(),
+    age_hours: publishedAt ? Math.round((captured.getTime() - new Date(publishedAt).getTime()) / 360_000) / 10 : null,
+    engagement,
+    engagement_rate: engagement !== null && numbers.impressions ? Math.round((engagement / numbers.impressions) * 10_000) / 10_000 : null,
+  };
+}
+
+/** Weekday and hour of publishing in this machine's local time (the author's). */
+function publishedLocal(publishedAt) {
+  if (!publishedAt) return { published_weekday: null, published_hour: null };
+  const date = new Date(publishedAt);
+  return { published_weekday: WEEKDAYS[date.getDay()], published_hour: date.getHours() };
+}
+
+/** Posts grouped by one value, with median impressions and engagement rate of their latest snapshots. */
+function compareBy(entries, keyOf) {
+  const groups = {};
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    if (key === null || key === undefined) continue;
+    (groups[key] ??= []).push(entry);
+  }
+  return Object.fromEntries(Object.entries(groups).map(([key, list]) => {
+    const impressions = list.map(entry => entry.impressions).filter(value => value !== null);
+    const rates = list.map(entry => entry.engagement_rate).filter(value => value !== null);
+    return [key, {
+      drafts: list.map(entry => entry.id),
+      median_impressions: impressions.length ? median(impressions) : null,
+      median_engagement_rate: rates.length ? Math.round(median(rates) * 10_000) / 10_000 : null,
+    }];
+  }));
+}
+
+function parseMoment(value, name) {
+  const date = new Date(value);
+  if (typeof value !== 'string' || Number.isNaN(date.getTime())) throw new Error(`${name} must be a date and time, e.g. 2026-12-13T09:05:00+02:00.`);
+  return date;
+}
+
+function cleanText(value, name, max) {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (text.length > max) throw new Error(`${name} is longer than ${max} characters.`);
+  return text || null;
+}
+
+/** "Top demographics": [{ dimension, value, percent }] in the order LinkedIn lists them. */
+function normalizeDemographics(list) {
+  if (list === null || list === undefined) return [];
+  if (!Array.isArray(list)) throw new Error('demographics must be a list.');
+  if (list.length > MAX_DEMOGRAPHICS) throw new Error(`demographics can hold at most ${MAX_DEMOGRAPHICS} rows.`);
+  return list.map((item, index) => {
+    const where = `demographics[${index + 1}]`;
+    const dimension = cleanText(item?.dimension, `${where}.dimension`, 80);
+    const value = cleanText(item?.value, `${where}.value`, 200);
+    if (!dimension || !value) throw new Error(`${where} needs dimension (e.g. "seniority") and value (e.g. "Senior").`);
+    const percent = item.percent ?? null;
+    if (percent !== null && (typeof percent !== 'number' || !(percent >= 0 && percent <= 100))) {
+      throw new Error(`${where}.percent must be from 0 to 100.`);
+    }
+    return { dimension, value, percent };
+  });
+}
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -841,6 +1038,9 @@ function formatDraft(row) {
     } : {}),
     published_url: row.published_url,
     published_at: row.published_at,
+    post_format: row.post_format ?? null,
+    test: row.test_variable ? { variable: row.test_variable, value: row.test_value ?? null } : null,
+    analytics_snapshots: Number(row.analytics_snapshots ?? 0),
     ...(row.post_id ? {
       post: {
         id: row.post_id, likes: row.post_likes ?? 0, reposts: row.post_reposts ?? 0, replies: row.post_replies ?? 0,

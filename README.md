@@ -662,6 +662,9 @@ The registered MCP API is designed to expose:
 - `linkedin_profile_metrics_record`, `linkedin_profile_stats` for LinkedIn
   profile numbers entered by hand (search appearances, profile viewers, post
   impressions, followers, connections) with history;
+- `post_analytics_record`, `post_analytics_get` for post analytics entered by
+  hand (LinkedIn Post analytics) as snapshots in time, with demographics,
+  post format and what the post tests;
 - `telegram_publisher_info`, `telegram_publish_targets`;
 - `telegram_post_prepare`, `telegram_post_publish`, `telegram_post_get` for
   explicit Telegram publishing with durable draft and delivery state.

@@ -270,6 +270,46 @@ const migrations = [
       }, transaction);
     },
   },
+  {
+    name: '20261214_post_analytics',
+    async up({ queryInterface, transaction }) {
+      // Post analytics entered by hand (LinkedIn → Post analytics). Every
+      // entry is a new snapshot of a published draft with the time it was
+      // read; nothing is overwritten, so growth over time stays visible.
+      const count = { type: DataTypes.INTEGER, allowNull: true };
+      await createTableIfMissing(queryInterface, 'post_metric_snapshots', {
+        id:                  { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        draft_id:            { type: DataTypes.INTEGER, allowNull: false, references: { model: 'drafts', key: 'id' }, onDelete: 'CASCADE' },
+        captured_at:         { type: DataTypes.DATE, allowNull: false },
+        impressions:         count,
+        members_reached:     count,
+        out_of_network_pct:  { type: DataTypes.FLOAT, allowNull: true },
+        reactions:           count,
+        comments:            count,
+        reposts:             count,
+        saves:               count,
+        sends:               count,
+        profile_viewers:     count,
+        followers_gained:    count,
+        document_page_views: count,
+        note:                { type: DataTypes.TEXT, allowNull: true },
+        created_at:          { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'post_metric_snapshots', 'post_metric_snapshots_draft', ['draft_id', 'captured_at'], transaction);
+      // "Top demographics": free pairs dimension → value → percent, per snapshot.
+      await createTableIfMissing(queryInterface, 'post_metric_demographics', {
+        snapshot_id: { type: DataTypes.INTEGER, allowNull: false, primaryKey: true, references: { model: 'post_metric_snapshots', key: 'id' }, onDelete: 'CASCADE' },
+        position:    { type: DataTypes.INTEGER, allowNull: false, primaryKey: true },
+        dimension:   { type: DataTypes.STRING(80), allowNull: false },
+        value:       { type: DataTypes.STRING(200), allowNull: false },
+        percent:     { type: DataTypes.FLOAT, allowNull: true },
+      }, transaction);
+      // What the post was and what it tested, so posts can be compared by one variable.
+      await addColumnIfMissing(queryInterface, 'drafts', 'post_format', { type: DataTypes.STRING(16), allowNull: true }, transaction);
+      await addColumnIfMissing(queryInterface, 'drafts', 'test_variable', { type: DataTypes.STRING(80), allowNull: true }, transaction);
+      await addColumnIfMissing(queryInterface, 'drafts', 'test_value', { type: DataTypes.STRING(200), allowNull: true }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

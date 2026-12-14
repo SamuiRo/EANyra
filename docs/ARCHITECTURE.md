@@ -558,6 +558,20 @@ same day changes only the numbers given (`COALESCE`). Written by
 `linkedin_profile_metrics_record` (ContentService), read by
 `linkedin_profile_stats`.
 
+#### `post_metric_snapshots` and `post_metric_demographics`
+
+Post analytics entered by hand from the platform's analytics page (LinkedIn
+Post analytics), keyed by the published draft rather than a post URL. Every
+entry is a new snapshot (`captured_at`, impressions, members reached,
+`out_of_network_pct`, reactions, comments, reposts, saves, sends, profile
+viewers, followers gained, document page views, note); nothing is
+overwritten. `post_metric_demographics` holds the free "top demographics"
+pairs of a snapshot (`dimension`, `value`, `percent`, in LinkedIn's order).
+`drafts.post_format`, `test_variable` and `test_value` describe the post and
+what it tests. Written by `post_analytics_record`, read by
+`post_analytics_get` and `content_performance_get` (`analytics`,
+`analytics_by_format`, `analytics_by_test`).
+
 #### `source_state`
 
 Durable checkpoints per source: `(source, key) → value`. GitHub stores the

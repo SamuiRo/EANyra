@@ -139,6 +139,10 @@ textarea { width: 100%; min-height: 180px; resize: vertical; }
 
 .stat { font-size: 24px; font-weight: 700; }
 .profile-metrics { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.post-analytics { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
+.analytics-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.stat-small { font-size: 18px; font-weight: 700; }
+.stat-small .muted { font-size: 12px; font-weight: 400; margin-left: 4px; }
 .filters input[type="number"] { width: 9em; }
 .filters .profile-note { flex: 1 1 14em; }
 .badge {

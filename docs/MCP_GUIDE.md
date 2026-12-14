@@ -223,6 +223,28 @@ linkedin_profile_stats({"persona":"example-brand","days":90})
 мінус перший запис у вікні) і `history`. Профілі ізольованих персон —
 лише з їхньою персоною.
 
+### Статистика постів LinkedIn
+
+Цифри з LinkedIn → Post analytics вносяться знімками: кожен виклик додає
+новий знімок з часом, коли цифри зчитано, тож той самий пост вносять через
+12 годин і через 7 днів. Потрібен лише `draft_id`; неопублікована чернетка
+позначається опублікованою (URL необовʼязковий).
+
+```text
+post_analytics_record({"draft_id":8,"captured_at":"2026-12-13T21:00:00+02:00","published_at":"2026-12-13T09:05:00+02:00","format":"document","test_variable":"hashtags","test_value":"none","impressions":54,"members_reached":36,"out_of_network_pct":85,"reactions":8,"comments":0,"followers_gained":1,"demographics":[{"dimension":"seniority","value":"Senior","percent":31}]})
+post_analytics_get({"draft_id":8})
+content_performance_get({"platform":"linkedin","days":30})
+```
+
+`post_analytics_get` повертає всі знімки з `age_hours` після публікації,
+`engagement` (реакції + коментарі + репости + збереження + надсилання),
+`engagement_rate` (до показів), демографію і `change` від першого до
+останнього знімка. `content_performance_get` показує останній знімок кожного
+поста в `analytics` і порівнює пости в `analytics_by_format` та
+`analytics_by_test` (за `test_variable` → `test_value`). Порівнюйте пости
+однакового віку. У веб-UI — «Статистика поста» на картці опублікованої
+чернетки.
+
 ## Кілька джерел
 
 Додайте кожен профіль або канал окремим об'єктом у

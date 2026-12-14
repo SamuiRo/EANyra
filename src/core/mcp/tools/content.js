@@ -9,6 +9,9 @@ import { loadGlobalContext } from '../context.js';
 import { ContentService, DRAFT_STATUSES, MEDIA_KINDS, MEDIA_STATUSES } from '../../services/ContentService.js';
 import { mcpExecutor } from '../../services/sql.js';
 import { PROFILE_METRICS, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
+import {
+  POST_ANALYTICS_COUNTS, POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK, POST_FORMATS, MAX_DEMOGRAPHICS,
+} from '../../teapot/repositories/PostAnalyticsRepository.js';
 
 /**
  * src/core/mcp/tools/content.js
@@ -202,7 +205,7 @@ export function buildContentTools({ publications, content = createContentService
         'account, the post URL and the counts the author reads in the app (likes, reposts, replies, views); ' +
         'recording the same URL again updates them. With draft_id the draft is marked published and linked, ' +
         'so content_performance_get and content_plan_get count the post. Only enter numbers the author gave or ' +
-        'confirmed; never estimate them.',
+        'confirmed; never estimate them. For LinkedIn Post analytics use post_analytics_record.',
       inputSchema: {
         type: 'object', required: ['platform', 'account', 'url'],
         properties: {
@@ -221,6 +224,56 @@ export function buildContentTools({ publications, content = createContentService
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       handler: args => content.recordPostMetrics(args),
+    },
+    {
+      name: 'post_analytics_record',
+      description:
+        'Save a snapshot of a published post\'s analytics as the author reads it on the platform (LinkedIn → Post ' +
+        'analytics): impressions, members reached, out-of-network share, reactions, comments, reposts, saves, sends, ' +
+        'profile viewers and followers from the post, document page views, and the "top demographics" pairs. Every ' +
+        'call adds a new snapshot with captured_at (when the numbers were read; default now), so enter the same post ' +
+        'again after 12 hours and after 7 days instead of overwriting. Only draft_id is needed: a draft not yet ' +
+        'published is marked published (url optional). Optionally set the exact publish time, the post format and ' +
+        'what the post tests (test_variable, test_value), so content_performance_get can compare posts by one ' +
+        'variable. Only enter numbers the author gave or confirmed; never estimate them.',
+      inputSchema: {
+        type: 'object', required: ['draft_id'],
+        properties: {
+          draft_id: id,
+          captured_at: { type: 'string', description: 'When the numbers were read, ISO date-time; default now.' },
+          ...Object.fromEntries(POST_ANALYTICS_COUNT_KEYS.map(key => [key, { type: 'integer', minimum: 0, description: POST_ANALYTICS_COUNTS[key] }])),
+          [OUT_OF_NETWORK]: { type: 'number', minimum: 0, maximum: 100, description: 'Share of impressions from outside the network, percent (85 for 85%).' },
+          demographics: {
+            type: 'array', maxItems: MAX_DEMOGRAPHICS, description: 'Top demographics as LinkedIn lists them.',
+            items: {
+              type: 'object', required: ['dimension', 'value'],
+              properties: {
+                dimension: { type: 'string', minLength: 1, maxLength: 80, description: 'e.g. seniority, company_size, industry, job_title, location, company.' },
+                value: { type: 'string', minLength: 1, maxLength: 200, description: 'e.g. Senior, 2-10 employees, IT Services.' },
+                percent: { type: 'number', minimum: 0, maximum: 100 },
+              },
+            },
+          },
+          url: { type: 'string', description: 'Public URL of the post; optional.' },
+          published_at: { type: 'string', description: 'Exact publish time, ISO date-time with offset; replaces the time the draft was marked published.' },
+          format: { type: 'string', enum: POST_FORMATS, description: 'What kind of post it is (document = PDF carousel).' },
+          test_variable: { type: 'string', maxLength: 80, description: 'What this post tests, e.g. "hashtags", "posting_time", "slide_text_size".' },
+          test_value: { type: 'string', maxLength: 200, description: 'This post\'s value of the tested variable, e.g. "none", "Tue 09:00", "large".' },
+          note: { type: 'string', maxLength: 2000 },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      handler: args => content.recordPostAnalytics(args),
+    },
+    {
+      name: 'post_analytics_get',
+      description:
+        'Every hand-entered analytics snapshot of one draft\'s post, oldest first, with age_hours after publishing, ' +
+        'engagement rate, demographics, and the change from the first to the last snapshot. Also the publish weekday ' +
+        'and hour (author\'s local time), the post format and what it tests.',
+      inputSchema: { type: 'object', required: ['draft_id'], properties: { draft_id: id } },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      handler: ({ draft_id }) => content.postAnalytics(draft_id),
     },
     {
       name: 'linkedin_profile_metrics_record',
