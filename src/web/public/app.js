@@ -1611,6 +1611,13 @@ function renderContentDraft(draft) {
   }
   if (actions.length) actionBar = h('div', { class: 'draft-actions' }, actions);
 
+  // On a wide screen the post is on the left and what the agent says about it on the right.
+  const side = [
+    draft.notes && draftNotes(draft.notes),
+    draft.revision_count > 1 && revisionHistory(draft),
+  ].filter(Boolean);
+  if (side.length) node.classList.add('has-side');
+
   fill(
     // Header: which draft, where it goes and where it stands; then quieter details.
     h('header', { class: 'draft-head' },
@@ -1618,7 +1625,7 @@ function renderContentDraft(draft) {
       badge(DRAFT[draft.status] ?? draft.status, DRAFT_KIND[draft.status]),
       h('span', { class: 'draft-target' }, PLATFORM_LABEL[draft.platform] ?? draft.platform,
         h('span', { class: 'muted' }, ' · '), draft.account ? `@${draft.account}` : 'акаунт не вибрано')),
-    h('div', { class: 'post-meta' },
+    h('div', { class: 'post-meta draft-meta' },
       draft.persona && h('span', {}, `персона ${draft.persona}`),
       h('span', {}, draft.created_by === 'user' ? 'вручну' : 'від ШІ'),
       h('span', {}, when(draft.updated_at)),
@@ -1626,19 +1633,20 @@ function renderContentDraft(draft) {
       draft.signal_ids.length ? h('span', {}, `на основі ${draft.signal_ids.length} сигн.`) : null,
       draft.published_url && safeLink(draft.published_url, 'відкрити пост'),
     ),
-    draft.post && h('div', { class: 'post-meta' },
-      h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
-      h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
-    draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
-    textView,
-    draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
-    draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
-    draft.notes && h('div', { class: 'muted preserve' }, draft.notes),
-    draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
-    draft.revision_count > 1 && revisionHistory(draft),
-    draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
-    draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
-    sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
+    h('div', { class: 'draft-main stack' },
+      draft.post && h('div', { class: 'post-meta' },
+        h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
+        h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
+      draft.status === 'published' && !draft.post && h('div', { class: 'muted' }, 'Метрики з’являться після наступного збору цього акаунта.'),
+      textView,
+      draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
+      draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
+      draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+      draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
+      draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
+      sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
+    ),
+    side.length > 0 && h('aside', { class: 'draft-side stack' }, ...side),
     actionBar,
   );
   return node;
@@ -1713,6 +1721,48 @@ const REVISION_AUTHOR = { agent: 'ШІ', author: 'ви', unknown: 'до істо
 const REVISION_KIND = { created: 'створено', edit: 'правка', published: 'опубліковано', imported: 'текст до v5.3.0' };
 
 /** Every text the draft had, loaded when opened. */
+// Agent notes are free text. A line «=== … ===» starts a log of earlier iterations; a paragraph that
+// opens with an upper-case label («ПИТАННЯ ДО ВЛАСНИКА:», «VISUAL:») is a section of its own.
+const NOTE_LOG = /^\s*===\s*(.+?)\s*===\s*$/;
+const NOTE_LABEL = /^([^:\n]{3,48}):\s*(.*)$/;
+const NOTE_KEEP_OPEN = /питан|question/i;
+const NOTE_LONG = { lines: 4, chars: 320 };
+
+/** Split agent notes into paragraphs; long labelled sections and the iteration log collapse. */
+function noteSections(notes) {
+  const sections = [];
+  let log = null;
+  for (const paragraph of String(notes).split(/\n\s*\n/)) {
+    if (!paragraph.trim()) continue;
+    const [first, ...rest] = paragraph.split('\n');
+    const logTitle = first.match(NOTE_LOG)?.[1];
+    if (logTitle) {
+      log = { title: logTitle, text: rest.join('\n'), collapsed: true, open: false };
+      sections.push(log);
+      continue;
+    }
+    if (log) { log.text = [log.text, paragraph].filter(Boolean).join('\n\n'); continue; }
+    const label = first.match(NOTE_LABEL);
+    const isLabel = label && label[1] === label[1].toUpperCase() && /\p{L}{3}/u.test(label[1]);
+    const long = paragraph.split('\n').length > NOTE_LONG.lines || paragraph.length > NOTE_LONG.chars;
+    if (isLabel && long) {
+      sections.push({ title: label[1].trim(), text: [label[2], ...rest].filter(Boolean).join('\n'), collapsed: true, open: NOTE_KEEP_OPEN.test(label[1]) });
+    } else {
+      sections.push({ text: paragraph, collapsed: false });
+    }
+  }
+  return sections;
+}
+
+function draftNotes(notes) {
+  return h('div', { class: 'draft-notes stack' },
+    h('strong', {}, 'Нотатки агента'),
+    ...noteSections(notes).map(section => section.collapsed
+      ? h('details', { class: 'note-section', ...(section.open ? { open: '' } : {}) },
+        h('summary', {}, section.title), h('div', { class: 'preserve' }, section.text))
+      : h('div', { class: 'preserve' }, section.text)));
+}
+
 function revisionHistory(draft) {
   const list = h('div', { class: 'stack' }, empty('Завантаження…'));
   const details = h('details', { class: 'revisions' }, h('summary', {}, `Історія версій (${draft.revision_count})`), list);

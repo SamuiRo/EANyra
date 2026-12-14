@@ -7,6 +7,23 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.8.0 — 2026-12-14
+
+A draft card uses the width of the screen instead of growing downwards.
+
+### Changed
+
+- **Two columns on wide screens (≥ 1100 px).** The post text, review notes
+  and media plan are on the left; persona, author, time, length, the agent's
+  notes and the version history are on the right. Narrow screens keep one
+  column in the same order as before.
+- **Agent notes are split into sections.** A line `=== … ===` starts the log of
+  earlier iterations, which is collapsed. A long paragraph that opens with an
+  upper-case label (`ПИТАННЯ ДО ВЛАСНИКА:`, `VISUAL:`) collapses under that
+  label; questions for the author stay open. Short notes show as before.
+
+No data or MCP changes.
+
 ## 5.7.0 — 2026-12-14
 
 The web UI shows at a glance where a section starts and where a single draft

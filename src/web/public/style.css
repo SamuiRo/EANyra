@@ -163,6 +163,24 @@ tr.clickable:hover td { background: var(--surface-2); }
 .draft-head .item-id { font-size: 16px; }
 .draft-target { font-weight: 600; }
 .draft-text { font-size: 15px; line-height: 1.55; max-width: 75ch; }
+/* Wide screens: the post on the left, the agent's notes beside it instead of below. */
+.draft-side { font-size: 13px; color: var(--muted); align-content: start; }
+.draft-side > strong, .draft-notes > strong { color: var(--text); }
+.note-section > summary { font-weight: 600; color: var(--text); }
+.note-section[open] > summary { margin-bottom: 6px; }
+@media (min-width: 1100px) {
+  .draft.has-side {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+    grid-template-areas: "head head" "main meta" "main side" "actions actions";
+    grid-template-rows: auto auto 1fr auto;
+    column-gap: 28px;
+  }
+  .draft.has-side > .draft-head { grid-area: head; }
+  .draft.has-side > .draft-meta { grid-area: meta; }
+  .draft.has-side > .draft-main { grid-area: main; align-content: start; }
+  .draft.has-side > .draft-side { grid-area: side; }
+  .draft.has-side > .draft-actions { grid-area: actions; }
+}
 .draft textarea { min-height: 140px; }
 .draft textarea.review-note { min-height: 70px; }
 .review, .media-plan { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
