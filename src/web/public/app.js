@@ -333,8 +333,9 @@ const VIEWS = {
   },
 
   async content() {
-    const [plan, personas, perf] = await Promise.all([
+    const [plan, personas, perf, linkedin] = await Promise.all([
       tool('content_plan_get'), tool('personas_list'), tool('content_performance_get', { days: 90 }).catch(() => null),
+      tool('linkedin_profile_stats', { days: 365 }).catch(() => null),
     ]);
     const state = VIEWS.content.state ??= { show: 'active', persona: '', platform: '' };
     const list = h('div', { class: 'stack' }, empty('Завантаження…'));
@@ -396,6 +397,7 @@ const VIEWS = {
       newDraftForm(personas),
       card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), h('div', { class: 'row' }, filters, jump)), list),
       perf && performanceCard(perf),
+      linkedinProfileCard(linkedin, plan),
     ];
   },
 
@@ -1814,6 +1816,93 @@ function performanceCard(perf) {
     perf.not_yet_collected.length && perf.measured
       ? h('p', { class: 'muted' }, `Ще без метрик: ${perf.not_yet_collected.length} (чекають на збір).`) : null,
   );
+}
+
+const PROFILE_METRIC = [
+  ['search_appearances', 'Появи в пошуку', 'за 7 днів'],
+  ['profile_views', 'Перегляди профілю', 'за 90 днів'],
+  ['post_impressions', 'Покази постів', 'за 7 днів'],
+  ['followers', 'Фоловери', ''],
+  ['connections', 'Контакти', ''],
+];
+
+/**
+ * LinkedIn profile numbers entered by hand from the profile dashboard, with history.
+ * A configured profile with nothing entered yet is shown too, so its first day can be entered.
+ */
+function linkedinProfileCard(stats, plan) {
+  if (!stats) return null;
+  const known = new Set(stats.profiles.map(profile => profile.account));
+  const blank = plan.personas.flatMap(group => group.accounts
+    .filter(item => item.account.startsWith('linkedin/') && !known.has(item.account))
+    .map(item => ({
+      account: item.account, persona: group.persona?.slug ?? null, history: [],
+      latest: Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, null])),
+      change: Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, null])),
+    })));
+  stats = { ...stats, profiles: [...stats.profiles, ...blank] };
+  if (!stats.profiles.length) return null;
+  const signed = value => value === null ? '' : value > 0 ? `+${fmt(value)}` : value < 0 ? `−${fmt(-value)}` : '±0';
+  // After an entry only this card is drawn again, so the page does not jump.
+  const reload = async () => node.replaceWith(linkedinProfileCard(await tool('linkedin_profile_stats', { days: 365 }), plan));
+  const node = card(
+    h('h2', {}, 'LinkedIn: показники профілю'),
+    h('p', { class: 'muted' }, 'LinkedIn не віддає ці цифри, тож їх вносять вручну з панелі профілю. Головна — появи в пошуку. Зміна — від першого до останнього запису за рік.'),
+    ...stats.profiles.map(profile => {
+      const history = [...profile.history].reverse();
+      return h('div', { class: 'stack' },
+        stats.profiles.length > 1 && h('strong', { class: 'mono' }, profile.account),
+        h('div', { class: 'grid profile-metrics' }, PROFILE_METRIC.map(([key, label, window]) => {
+          const latest = profile.latest[key];
+          return h('div', {},
+            h('div', { class: 'muted' }, label, window && ` · ${window}`),
+            h('div', { class: 'stat' }, latest ? fmt(latest.value) : '—'),
+            h('div', { class: 'muted' }, latest ? [signed(profile.change[key]), ' ', `на ${latest.day}`] : 'ще не внесено'));
+        })),
+        profileMetricsForm(profile, reload),
+        history.length ? h('details', {},
+          h('summary', {}, `Історія (${history.length})`),
+          h('div', { class: 'table-wrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, h('th', {}, 'День'), ...PROFILE_METRIC.map(([, label]) => h('th', {}, label)), h('th', {}, 'Нотатка'))),
+            h('tbody', {}, history.map(entry => h('tr', {},
+              h('td', {}, entry.day),
+              ...PROFILE_METRIC.map(([key]) => h('td', {}, entry[key] === null ? '—' : fmt(entry[key]))),
+              h('td', { class: 'muted' }, entry.note ?? '')))))))
+          : null,
+      );
+    }),
+  );
+  return node;
+}
+
+function profileMetricsForm(profile, reload) {
+  const today = new Date().toISOString().slice(0, 10);
+  const day = h('input', { type: 'date', value: today, max: today });
+  const inputs = Object.fromEntries(PROFILE_METRIC.map(([key]) => [key, h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' })]));
+  const note = h('input', { type: 'text', placeholder: 'необовʼязково, напр. «після каруселі»' });
+  const submit = async event => {
+    event.preventDefault();
+    const numbers = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      if (input.value.trim() !== '') numbers[key] = Number(input.value);
+    }
+    if (!Object.keys(numbers).length) { toast('Впишіть хоча б одну цифру.'); return; }
+    try {
+      const saved = await tool('linkedin_profile_metrics_record', {
+        account: profile.account, ...(profile.persona ? { persona: profile.persona } : {}),
+        day: day.value || today, ...numbers, ...(note.value.trim() ? { note: note.value.trim() } : {}),
+      });
+      toast(saved.updated ? `Запис за ${saved.entry.day} оновлено.` : `Збережено за ${saved.entry.day}.`);
+      await reload();
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  };
+  return h('form', { class: 'filters', onsubmit: submit },
+    h('label', {}, 'День', day),
+    ...PROFILE_METRIC.map(([key, label]) => h('label', {}, label, inputs[key])),
+    h('label', { class: 'profile-note' }, 'Нотатка', note),
+    h('button', { type: 'submit', class: 'primary' }, 'Внести'));
 }
 
 async function markPublished(draft) {

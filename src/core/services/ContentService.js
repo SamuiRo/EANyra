@@ -20,6 +20,7 @@ import { normalizeAccount } from '../../config/accountConfig.js';
 import { parseJson } from './sql.js';
 import { linkPublishedDrafts, platformIdFromUrl } from './draftLinks.js';
 import { parseFrequency } from '../../shared/frequency.js';
+import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../teapot/repositories/ProfileMetricsRepository.js';
 
 export { parseFrequency };
 
@@ -290,6 +291,65 @@ export class ContentService {
        FROM posts WHERE platform = ? AND platform_id = ?`, [platform, platformId]);
     const linked = await this.db.get('SELECT id, status FROM drafts WHERE post_id = ? ORDER BY id LIMIT 1', [post.id]);
     return { account: `${platform}/${target.account}`, post, draft: linked ?? null, updated: Boolean(existing) };
+  }
+
+  /**
+   * Profile numbers the author read on the platform's dashboard (LinkedIn:
+   * search appearances, profile viewers, post impressions, followers,
+   * connections) for one day. Entering the same day again changes only the
+   * numbers given. The account must be configured; an account of a persona
+   * that must be named is refused unless that persona is named.
+   */
+  async recordProfileMetrics({ account, persona, day, note = null, ...values }, scope) {
+    const platform = 'linkedin';
+    const hidden = await this.#hidden(scope);
+    const configured = (await this.loadAccounts()).filter(entry => entry.platform === platform && entry.archive !== true);
+    let username = account ? normalizeAccount(String(account).replace(/^linkedin\//i, ''), platform) : null;
+    if (!username) {
+      const personas = await this.loadPersonas();
+      const candidates = configured.filter(entry => persona
+        ? personas.some(p => p.slug === persona && p.accounts.some(ref => ref.platform === platform && ref.username === entry.username))
+        : !hidden.accounts.includes(`${platform}/${entry.username}`));
+      if (candidates.length !== 1) {
+        throw new Error(candidates.length
+          ? `Several LinkedIn accounts: name one of ${candidates.map(entry => `linkedin/${entry.username}`).join(', ')}.`
+          : 'No configured LinkedIn account. Add it in «Акаунти» first.');
+      }
+      username = candidates[0].username;
+    }
+    const target = await this.#resolveTarget({ platform, account: username, persona });
+    if (!persona && hidden.accounts.includes(`${platform}/${target.account}`)) {
+      throw new Error(`linkedin/${target.account} belongs to a persona that must be named: pass persona.`);
+    }
+
+    const numbers = {};
+    for (const key of PROFILE_METRIC_KEYS) {
+      const value = values[key];
+      if (value === undefined || value === null) continue;
+      if (!Number.isInteger(value) || value < 0) throw new Error(`${key} must be a whole number of at least 0.`);
+      numbers[key] = value;
+    }
+    if (!Object.keys(numbers).length) throw new Error(`Give at least one number: ${PROFILE_METRIC_KEYS.join(', ')}.`);
+    const today = this.now().toISOString().slice(0, 10);
+    const entryDay = day ?? today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDay) || Number.isNaN(new Date(`${entryDay}T00:00:00Z`).getTime())) {
+      throw new Error('day must be a date like 2026-12-14.');
+    }
+    if (entryDay > today) throw new Error(`day ${entryDay} is in the future.`);
+    if (note !== null && String(note).length > 2000) throw new Error('note is longer than 2000 characters.');
+
+    const ts = this.#ts();
+    let accountRow = await this.db.get('SELECT id FROM accounts WHERE platform = ? AND username = ?', [platform, target.account]);
+    if (!accountRow) {
+      await this.db.run(
+        'INSERT INTO accounts (username, platform, is_active, is_archived, created_at, updated_at) VALUES (?, ?, 1, 0, ?, ?)',
+        [target.account, platform, ts, ts]);
+      accountRow = await this.db.get('SELECT id FROM accounts WHERE platform = ? AND username = ?', [platform, target.account]);
+    }
+    const repo = new ProfileMetricsRepository(this.db);
+    const before = await repo.day(accountRow.id, entryDay);
+    const entry = await repo.record(accountRow.id, entryDay, numbers, { note: note?.trim() || null, at: this.now() });
+    return { account: `${platform}/${target.account}`, persona: target.persona, entry, updated: Boolean(before) };
   }
 
   /**

@@ -205,6 +205,24 @@ twitter_profile_stats({"account":"twitter/example_brand"})
 повертаються лише з їхньою персоною. Історія починається з першого збору
 після v5.4.0.
 
+### Показники профілю LinkedIn
+
+LinkedIn не віддає цифри панелі профілю, тож автор вносить їх вручну —
+у веб-UI («Контент» → «LinkedIn: показники профілю») або через агента:
+
+```text
+linkedin_profile_metrics_record({"account":"linkedin/example_name","day":"2026-12-14","search_appearances":55,"profile_views":12,"post_impressions":340,"followers":104,"connections":300})
+linkedin_profile_metrics_record({"profile_views":14,"note":"after the carousel post"})
+linkedin_profile_stats({"persona":"example-brand","days":90})
+```
+
+Один запис на акаунт і день; повторний запис того самого дня змінює лише
+передані цифри. `account` можна не вказувати, якщо LinkedIn-акаунт один.
+Агент вносить тільки цифри, які дав автор. `linkedin_profile_stats`
+повертає `latest` (останнє значення кожної цифри з днем), `change` (останній
+мінус перший запис у вікні) і `history`. Профілі ізольованих персон —
+лише з їхньою персоною.
+
 ## Кілька джерел
 
 Додайте кожен профіль або канал окремим об'єктом у

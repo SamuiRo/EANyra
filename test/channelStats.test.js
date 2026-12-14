@@ -236,3 +236,76 @@ test('telegram_channel_stats shows subscribers and invite-link joins, per person
   assert.equal((await x({ account: 'twitter/example_hidden_x' })).count, 0, 'an explicit account does not unlock an isolated persona');
   assert.equal((await x({ persona: 'example-hidden' })).profiles[0].followers, 7);
 });
+
+test('LinkedIn profile numbers are entered by hand per day and read back with history, per persona and isolated', { timeout: 60000 }, async t => {
+  const { dir, storage, sequelize, models, closers } = await database(t);
+  const accounts = [
+    { username: 'example_public_in', platform: 'linkedin' },
+    { username: 'example_hidden_in', platform: 'linkedin' },
+  ];
+  const accountsPath = path.join(dir, 'accounts.json');
+  await fs.writeFile(accountsPath, JSON.stringify(accounts));
+  const context = path.join(dir, 'context');
+  await fs.mkdir(path.join(context, 'personas'), { recursive: true });
+  await fs.mkdir(path.join(context, 'projects'), { recursive: true });
+  await fs.writeFile(path.join(context, 'personas', 'example-public.yaml'), 'accounts: ["linkedin/example_public_in"]\nprojects: []\n');
+  await fs.writeFile(path.join(context, 'personas', 'example-hidden.yaml'), 'disclosure: isolated\naccounts: ["linkedin/example_hidden_in"]\nprojects: []\n');
+  assert.deepEqual((await new UserContextRepository(models, context, accountsPath).sync()).errors, []);
+  await sequelize.close();
+  closers.length = 0;
+
+  const env = { ...process.env, INSTANCE_DIR: dir, DB_PATH: storage, DATA_DIR: dir, ACCOUNTS_CONFIG_PATH: accountsPath,
+    CONTEXT_DIR: context, MCP_TRANSPORT: 'stdio', TELEGRAM_PUBLISH_TRANSPORT: 'bot', TELEGRAM_BOT_TOKEN: '',
+    TELEGRAM_API_ID: '0', TELEGRAM_API_HASH: '', TELEGRAM_SESSION: '', GITHUB_TOKEN: '' };
+  const client = new Client({ name: 'linkedin-profile', version: '1.0' });
+  closers.push(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [serverPath], cwd: os.tmpdir(), env, stderr: 'pipe' }));
+  const raw = (name, args) => client.callTool({ name, arguments: args });
+  const call = async (name, args) => {
+    const result = await raw(name, args);
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const error = async (name, args) => {
+    const result = await raw(name, args);
+    assert.equal(result.isError, true, `${name} should fail`);
+    return result.content[0].text;
+  };
+  const day = n => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+
+  // With the isolated profile hidden there is one LinkedIn account, so it may be omitted.
+  const first = await call('linkedin_profile_metrics_record', { day: day(20), search_appearances: 40, followers: 100, connections: 300, note: 'example start' });
+  assert.equal(first.account, 'linkedin/example_public_in');
+  assert.equal(first.persona, 'example-public');
+  assert.equal(first.updated, false);
+  await call('linkedin_profile_metrics_record', { account: 'linkedin/example_public_in', day: day(6), search_appearances: 55, followers: 104 });
+  // The same day again: given numbers change, the others stay.
+  const partial = await call('linkedin_profile_metrics_record', { account: 'example_public_in', day: day(6), profile_views: 12 });
+  assert.equal(partial.updated, true);
+  assert.deepEqual([partial.entry.search_appearances, partial.entry.profile_views, partial.entry.followers], [55, 12, 104]);
+
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_public_in' }), /at least one number/);
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_public_in', day: day(-2), followers: 1 }), /future/);
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_public_in', day: '14.12.2026', followers: 1 }), /YYYY|like 2026/);
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_public_in', followers: -1 }), /followers/);
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_unknown_in', followers: 1 }), /not a configured account/);
+  assert.match(await error('linkedin_profile_metrics_record', { account: 'linkedin/example_hidden_in', followers: 1 }), /must be named/);
+  await call('linkedin_profile_metrics_record', { persona: 'example-hidden', followers: 9 });
+
+  const all = await call('linkedin_profile_stats', {});
+  assert.deepEqual(all.profiles.map(profile => profile.account), ['linkedin/example_public_in']);
+  assert.doesNotMatch(JSON.stringify(all), /hidden/);
+  const [profile] = all.profiles;
+  assert.deepEqual(profile.latest.search_appearances, { value: 55, day: day(6) });
+  assert.deepEqual(profile.latest.connections, { value: 300, day: day(20) });
+  assert.equal(profile.latest.post_impressions, null);
+  assert.deepEqual([profile.change.search_appearances, profile.change.followers, profile.change.profile_views], [15, 4, null]);
+  assert.deepEqual(profile.history.map(entry => entry.day), [day(20), day(6)]);
+  assert.equal(profile.history[0].note, 'example start');
+
+  const week = await call('linkedin_profile_stats', { account: 'example_public_in', days: 7 });
+  assert.deepEqual(week.profiles[0].history.map(entry => entry.day), [day(6)]);
+  assert.equal(week.profiles[0].change.followers, null, 'one entry in the window has no change');
+  assert.equal((await call('linkedin_profile_stats', { account: 'linkedin/example_hidden_in' })).count, 0);
+  assert.equal((await call('linkedin_profile_stats', { persona: 'example-hidden' })).profiles[0].latest.followers.value, 9);
+});

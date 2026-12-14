@@ -251,6 +251,25 @@ const migrations = [
       await addColumnIfMissing(queryInterface, 'drafts', 'media', { type: DataTypes.TEXT, allowNull: true }, transaction);
     },
   },
+  {
+    name: '20261214_profile_metrics',
+    async up({ queryInterface, transaction }) {
+      // Profile numbers entered by hand from the platform's dashboard
+      // (LinkedIn search appearances, profile viewers…), one row per account
+      // and day. Every number is optional: a day may hold only some of them.
+      await createTableIfMissing(queryInterface, 'profile_metrics', {
+        account_id:         { type: DataTypes.INTEGER, allowNull: false, primaryKey: true, references: { model: 'accounts', key: 'id' }, onDelete: 'CASCADE' },
+        day:                { type: DataTypes.STRING(10), allowNull: false, primaryKey: true },
+        search_appearances: { type: DataTypes.INTEGER, allowNull: true },
+        profile_views:      { type: DataTypes.INTEGER, allowNull: true },
+        post_impressions:   { type: DataTypes.INTEGER, allowNull: true },
+        followers:          { type: DataTypes.INTEGER, allowNull: true },
+        connections:        { type: DataTypes.INTEGER, allowNull: true },
+        note:               { type: DataTypes.TEXT, allowNull: true },
+        recorded_at:        { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

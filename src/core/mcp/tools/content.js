@@ -8,6 +8,7 @@ import { loadPersonas } from '../personas.js';
 import { loadGlobalContext } from '../context.js';
 import { ContentService, DRAFT_STATUSES, MEDIA_KINDS, MEDIA_STATUSES } from '../../services/ContentService.js';
 import { mcpExecutor } from '../../services/sql.js';
+import { PROFILE_METRICS, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
 
 /**
  * src/core/mcp/tools/content.js
@@ -220,6 +221,27 @@ export function buildContentTools({ publications, content = createContentService
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       handler: args => content.recordPostMetrics(args),
+    },
+    {
+      name: 'linkedin_profile_metrics_record',
+      description:
+        'Enter the LinkedIn profile numbers the author reads on their profile dashboard for one day: search ' +
+        'appearances (past 7 days), profile viewers (past 90 days), post impressions (past 7 days), followers, ' +
+        'connections. LinkedIn does not give these to EANyra, so they are entered by hand; linkedin_profile_stats ' +
+        'returns the history. Entering the same day again changes only the numbers given. Only enter numbers the ' +
+        'author gave or confirmed; never estimate them.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          account: { type: 'string', minLength: 1, description: 'Configured LinkedIn account, e.g. "linkedin/example_name"; may be omitted when there is only one.' },
+          persona: { type: 'string', minLength: 1, description: 'Optional; must be the account\'s persona. Required for personas that must be named.' },
+          day: { type: 'string', description: 'The day the numbers were read, YYYY-MM-DD; default today.' },
+          ...Object.fromEntries(PROFILE_METRIC_KEYS.map(key => [key, { type: 'integer', minimum: 0, description: PROFILE_METRICS[key] }])),
+          note: { type: 'string', maxLength: 2000, description: 'Optional context, e.g. "after the carousel post".' },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      handler: (args, scope) => content.recordProfileMetrics(args, scope),
     },
     {
       name: 'draft_prepare_telegram',

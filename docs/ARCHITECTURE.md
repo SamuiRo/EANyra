@@ -548,6 +548,16 @@ link (`invite_link_stats`); X stores followers in `subscribers` and the
 accounts it follows in `following`. Read by `telegram_channel_stats` and
 `twitter_profile_stats`.
 
+#### `profile_metrics`
+
+Profile numbers entered by hand from the platform's own dashboard (LinkedIn
+gives no API for them): `search_appearances`, `profile_views`,
+`post_impressions`, `followers`, `connections`, an optional `note`. One row
+per account and day; every number is optional and a second entry for the
+same day changes only the numbers given (`COALESCE`). Written by
+`linkedin_profile_metrics_record` (ContentService), read by
+`linkedin_profile_stats`.
+
 #### `source_state`
 
 Durable checkpoints per source: `(source, key) → value`. GitHub stores the

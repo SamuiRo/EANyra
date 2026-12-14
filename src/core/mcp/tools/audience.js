@@ -1,6 +1,7 @@
 import * as mcpDb from '../db.js';
 import { mcpExecutor } from '../../services/sql.js';
 import { ChannelStatsRepository, utcDay } from '../../teapot/repositories/ChannelStatsRepository.js';
+import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
 import { personaIndex, personaProperty, personaScopeCondition } from '../personas.js';
 
 /**
@@ -11,13 +12,61 @@ import { personaIndex, personaProperty, personaScopeCondition } from '../persona
  * every Telegram collection (scraper_run platform telegram) stores.
  * twitter_profile_stats — followers and following of X profiles per day,
  * from the snapshot every X collection (scraper_run platform twitter) stores.
+ * linkedin_profile_stats — LinkedIn profile numbers the author entered by
+ * hand (linkedin_profile_metrics_record), with history and change.
  */
 
 const MS_PER_DAY = 86_400_000;
 
 export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
   const stats = new ChannelStatsRepository(db);
+  const profileMetrics = new ProfileMetricsRepository(db);
   return [{
+    name: 'linkedin_profile_stats',
+    description:
+      'LinkedIn profile numbers over time: search appearances (past 7 days, the main LinkedIn goal), profile ' +
+      'viewers (past 90 days), post impressions (past 7 days), followers and connections. They are entered by ' +
+      'hand (linkedin_profile_metrics_record), so each number shows the day it was last entered; change is the ' +
+      'last minus the first entry inside the window. Without persona, profiles of personas that must be named ' +
+      'are not returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        persona: personaProperty,
+        account: { type: 'string', minLength: 1, description: 'Profile username, with or without "linkedin/".' },
+        days: { type: 'integer', minimum: 1, maximum: 730, default: 90, description: 'History window in days.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async handler({ persona, account, days = 90 } = {}, scope) {
+      const rows = await platformAccounts(db, 'linkedin', { persona, account, scope });
+      const personas = await personaIndex();
+      const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
+      const profiles = [];
+      for (const row of rows) {
+        const latest = await profileMetrics.latest(row.id);
+        const history = await profileMetrics.history(row.id, fromDay);
+        const change = {};
+        for (const key of PROFILE_METRIC_KEYS) {
+          const values = history.map(entry => entry[key]).filter(value => value !== null);
+          change[key] = values.length > 1 ? values.at(-1) - values[0] : null;
+        }
+        const entered = Object.values(latest).some(Boolean);
+        profiles.push({
+          account: `linkedin/${row.username}`,
+          persona: personas.get(`linkedin/${row.username}`) ?? personas.get(`linkedin/${row.username.toLowerCase()}`) ?? null,
+          latest,
+          change,
+          history,
+          ...(entered ? {} : { note: 'Nothing entered yet: ask the author for the numbers and use linkedin_profile_metrics_record.' }),
+        });
+      }
+      return {
+        days, from_day: fromDay, count: profiles.length, profiles,
+        ...(profiles.length ? {} : { note: 'No LinkedIn numbers entered yet: ask the author for them and use linkedin_profile_metrics_record.' }),
+      };
+    },
+  }, {
     name: 'twitter_profile_stats',
     description:
       'Audience numbers of X (Twitter) profiles: followers and following today, per day, and their change in the ' +

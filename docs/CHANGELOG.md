@@ -7,6 +7,25 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.9.0 — 2026-12-14
+
+LinkedIn profile numbers have a home with history instead of a hand-kept table.
+
+### Added
+
+- **MCP tool `linkedin_profile_metrics_record`.** Enter what the LinkedIn
+  profile dashboard shows for a day: search appearances (7 days), profile
+  viewers (90 days), post impressions (7 days), followers, connections, and an
+  optional note. One entry per account and day; entering the same day again
+  changes only the numbers given. The account may be omitted when there is one.
+- **MCP tool `linkedin_profile_stats`.** The latest value of each number with
+  its day, the change inside the window and the history. Profiles of isolated
+  personas are returned only with their persona; recording for them needs the
+  persona too.
+- **Web UI.** «Контент» → «LinkedIn: показники профілю»: current numbers with
+  their change, a form to enter a day, and the history.
+- Migration `20261214_profile_metrics` (table `profile_metrics`).
+
 ## 5.8.0 — 2026-12-14
 
 A draft card uses the width of the screen instead of growing downwards.

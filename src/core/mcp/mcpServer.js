@@ -32,6 +32,8 @@ export const INSTRUCTIONS = [
   'Statistics and freshness: posts_stats with persona shows per-account totals and last_scraped_at. If the',
   'user asks for fresh data or it is older than about a day, start scraper_run with that persona, poll',
   'scraper_job_get (Twitter profiles sharing one login wait several minutes between each), then query again.',
+  'LinkedIn profile numbers (search appearances, profile viewers…) are not collected: when the author gives',
+  'them, save them with linkedin_profile_metrics_record; linkedin_profile_stats shows the history.',
   'A post about a project: use that project from the persona context (description, content_angles,',
   'posting_rules). When several platforms are wanted, write one version per persona platform following',
   'platforms.<platform> (length, language, style, formats, avoid); never paste one text everywhere.',
