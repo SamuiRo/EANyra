@@ -2,52 +2,59 @@
 
 > **Role:** current state of the work and what is open · **Audience:** the next agent or session picking up EANyra
 
-Updated 2026-12-14.
+Updated 2026-12-15.
 
 ## State
 
-- `master` = **v5.1.1** (`87e950a`), pushed to `origin` (GitHub) and `starbase`.
-  `npm run check`: lint clean, 179/179 tests.
-- Already in `master`, nothing left on their branches:
-  `merge/persona-isolation` (v5.0.0), `mk/test-integrations-0fb83b` (v5.1.0),
-  `mk/frosty-nobel-267620`, all old `feature/*`, `fix/*`, `docs/*`, `chore/*`.
-- No stash, no merge or rebase in progress, every worktree clean.
+- `master` = **v5.14.0** (`aac9405`). `npm run check`: lint clean, 201/201
+  tests.
+- Everything is merged: the Review chain v5.2.0 – v5.10.0 and then v5.11.0 –
+  v5.14.0 (`document_file`, media files on the card, `drafts persona-fix`,
+  «Зробити карусель»). No open work on any branch.
+- Local repo: only `master`, no other local branches, no worktrees besides
+  the main checkout, no stash.
+- Remotes: `origin` fetches from GitHub and pushes to GitHub **and**
+  starbase; `starbase` is starbase alone.
+  - GitHub (`origin/master`) has `aac9405`.
+  - starbase (Forgejo, 192.168.31.100) does not answer and lags behind (last
+    known `starbase/master` = `849a83c`, v5.1.0). When it is back:
+    `git push starbase master`.
+  - The nine `agent/claude/eanyra-*` branches of the v5.2 – v5.10 chain are
+    still on GitHub as a backup; they are fully in `master` and can be deleted
+    there when the owner wants.
 
-## Waiting for the owner: Review chain v5.2.0 – v5.10.0
+## Live data (owner's instance)
 
-Nine tasks as one linear chain of commits on top of `master` (each branch
-contains the previous one). Accepting the top branch accepts all nine; apart
-from this HANDOFF commit it is the same as a fast-forward of `master`:
+- `drafts persona-fix --apply` was run on 2026-12-15: drafts #4, #5, #6
+  (`telegram/acheronray`) moved from persona `starlith` to `acheron`. The other
+  drafts already had the right persona.
+- Not entered yet:
+  - X: no follower snapshots yet;
+  - LinkedIn: the profile baseline (`linkedin_profile_metrics_record`) and the
+    analytics of post #8 (`post_analytics_record`).
 
+## «Зробити карусель» needs setup
+
+The button on the draft card and `draft_make_carousel` stay off until the
+instance `.env` has
+
+```text
+EAVEXA_URL=http://127.0.0.1:8123
+EAVEXA_API_KEY=<the EAVEXA_API_KEY of eavexa serve>
 ```
-git merge --no-edit agent/claude/eanyra-linkedin-post-metrics
-```
 
-On `agent/claude/eanyra-linkedin-post-metrics`: lint clean, 190/190 tests.
-All nine branches are pushed to `origin` / `starbase` as a backup.
+and `eavexa serve` ≥ 2.4.0 runs on the same machine (it writes the PDF and
+previews into `MEDIA_DIR`). Restart `npm run serve` after editing `.env`.
+Optional: `EAVEXA_TIMEOUT_MS`, `EAVEXA_CAROUSEL_TEMPLATE`,
+`EAVEXA_CAROUSEL_FORMAT`. See `docs/MCP_GUIDE.md` (media plan section).
 
-| Version | Branch (`agent/claude/eanyra-…`) | What |
-|---|---|---|
-| 5.2.0 | `draft-number` | `#N` numbers of drafts and posts, go to `#N` |
-| 5.3.0 | `draft-revisions` | Draft revisions, rejection reasons as voice samples |
-| 5.4.0 | `x-followers` | Daily X follower snapshot, `twitter_profile_stats` |
-| 5.5.0 | `review-actions` | Three review actions on a draft card |
-| 5.6.0 | `media-plan` | Media plan of a draft |
-| 5.7.0 | `ui-hierarchy` | Web UI: sections vs drafts and posts |
-| 5.8.0 | `draft-card-layout` | Two-column draft card, collapsible agent notes |
-| 5.9.0 | `linkedin-metrics` | LinkedIn profile numbers by hand, with history |
-| 5.10.0 | `linkedin-post-metrics` | LinkedIn post analytics as snapshots |
+## Open (Backlog on the team's Notion board)
 
-Worth a look in the web UI before accepting: draft card (5.5, 5.6, 5.8 –
-review buttons, media plan, two columns), section layout (5.7), `#N` search
-(5.2), LinkedIn entry forms (5.9, 5.10).
-
-Database: six additive migrations (new tables `draft_revisions`,
-`draft_reviews`, `profile_metrics`, `post_metric_snapshots`,
-`post_metric_demographics`; new columns on `drafts` and `channel_stats`).
-They run on the next start; run `npm run backup` first.
-
-## After acceptance
-
-- Remove the worktrees under `.claude/worktrees/` and the merged local
-  branches (`git worktree remove …`, `git branch -d …`).
+- Work-hours log.
+- Personas in Notion.
+- Social networks (more platforms / accounts).
+- The X reply routine (days with at least one reply out of 28, replies per
+  day) can only partly be counted today: own replies are collected with
+  `is_reply`, but no tool gives a per-day view, self-replies in threads count
+  as replies, and the daily top-up reads only `POSTS_PER_ACCOUNT` (20) items.
+  Proposed to the manager as a separate task.
