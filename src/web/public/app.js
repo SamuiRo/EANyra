@@ -1647,7 +1647,7 @@ function renderContentDraft(draft) {
       draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
       draft.document_file && h('div', { class: 'draft-document' },
         h('span', { class: 'muted' }, 'Документ (PDF)'),
-        safeLink(draft.document_file, documentName(draft.document_file)) ?? h('span', { class: 'mono' }, draft.document_file)),
+        mediaFile(draft.document_file, { label: documentName(draft.document_file) })),
       draft.status === 'published' && postAnalyticsSection(draft),
       draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
       draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
@@ -1667,6 +1667,59 @@ function documentName(file) {
   return `${name && name.length <= 60 ? name : 'відкрити'} ↗`;
 }
 
+const MEDIA_FILE_PROBLEM = {
+  outside: 'поза дозволеними теками — EANyra цей файл не віддає',
+  missing: 'файлу ще немає',
+  type: 'такий тип файлу не показується',
+  invalid: 'це не шлях до файлу',
+};
+
+/**
+ * Local files of the cards on screen are checked together, in pages of 100:
+ * POST /api/media/check says which may be shown and with which URL.
+ */
+let mediaBatch = null;
+function checkMediaFile(file) {
+  if (!mediaBatch) {
+    const batch = mediaBatch = { files: new Set() };
+    batch.result = new Promise(resolve => setTimeout(resolve, 0)).then(async () => {
+      mediaBatch = null;
+      const paths = [...batch.files];
+      const pages = [];
+      for (let start = 0; start < paths.length; start += 100) pages.push(paths.slice(start, start + 100));
+      const results = await Promise.all(pages.map(page => api('/api/media/check', { method: 'POST', body: { paths: page } })));
+      return { roots: results[0]?.roots ?? [], files: Object.assign({}, ...results.map(result => result.files)) };
+    });
+  }
+  mediaBatch.files.add(file);
+  return mediaBatch.result.then(data => ({ roots: data.roots, ...(data.files[file] ?? { ok: false, reason: 'invalid' }) }));
+}
+
+/**
+ * A file of the media plan or the draft's document: a link for a URL; for a
+ * local path, the preview / the PDF when it is in an allowed media folder,
+ * otherwise the path and why it is not shown.
+ */
+function mediaFile(file, { label = 'файл ↗', preview = false } = {}) {
+  const link = safeLink(file, label);
+  if (link) return link;
+  const node = h('span', { class: 'media-file' }, h('span', { class: 'muted' }, 'перевіряю файл…'));
+  const open = (result, child) => h('a', { href: result.url, target: '_blank', rel: 'noopener', title: file }, child);
+  checkMediaFile(file).then(result => {
+    if (result.ok) {
+      node.replaceChildren(preview && result.kind === 'image'
+        ? open(result, h('img', { class: 'media-thumb', src: result.url, alt: `Превʼю: ${documentName(file).slice(0, -2)}`, loading: 'lazy' }))
+        : open(result, result.kind === 'pdf' || !preview ? label : `${documentName(file)}`));
+      return;
+    }
+    const where = result.reason === 'outside' && result.roots.length ? ` Дозволені теки: ${result.roots.join('; ')}.` : '';
+    node.replaceChildren(
+      h('span', { class: 'mono' }, file),
+      h('span', { class: 'media-warning', title: `${result.message ?? ''}${where}` }, MEDIA_FILE_PROBLEM[result.reason] ?? result.reason));
+  }).catch(() => node.replaceChildren(h('span', { class: 'mono' }, file)));
+  return node;
+}
+
 /** A media item as draft_update takes it (no position, no empty file). */
 const mediaItem = ({ kind, description, status, file }) => ({ kind, description, status, ...(file ? { file } : {}) });
 
@@ -1684,9 +1737,9 @@ function mediaPlan(draft, { editable, save }) {
     h('div', { class: 'post-meta' },
       badge(MEDIA_KIND[item.kind] ?? item.kind, 'running'),
       badge(MEDIA_STATUS[item.status] ?? item.status, item.status === 'ready' ? 'success' : 'draft'),
-      item.file && (safeLink(item.file, 'файл ↗') ?? h('span', { class: 'mono' }, item.file)),
       editable && h('button', { class: 'small ghost', onclick: () => toggle(item) }, item.status === 'ready' ? 'Ще не готово' : 'Готово')),
-    h('div', { class: 'preserve' }, item.description)));
+    h('div', { class: 'preserve' }, item.description),
+    item.file && mediaFile(item.file, { preview: true })));
   node.append(header, rows.length ? h('ol', { class: 'media-list' }, rows) : h('p', { class: 'muted' }, 'Картинок чи слайдів ще не заплановано.'));
   return node;
 }

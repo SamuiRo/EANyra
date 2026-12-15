@@ -77,6 +77,19 @@ browser ──► src/web/server.js ──► toolRegistry (same tools as MCP) �
   vault).
 - `src/web/public/`: dependency-free UI; untrusted collected text is only set
   through `textContent`.
+- `GET /api/media/file?path=…` serves a file of a draft's media plan or its
+  `document_file` (slide previews, carousel PDF), and `POST /api/media/check`
+  tells the card which of its local paths it may show. Both go through
+  `core/media/MediaFiles.js`: only files inside `MEDIA_DIR` or
+  `MEDIA_EXTRA_DIRS`; one-line paths, no UNC / device / alternate-stream
+  paths (refused before any file system access, so a draft cannot make the
+  server reach a network share); `..` normalized and the result checked
+  lexically, then again after `realpath` against the folders' real paths
+  (symlinks and junctions cannot lead out); only regular files of the shown
+  types (png, jpg, webp, gif, pdf, mp4, webm — no SVG, no `*.meta.json`),
+  served from the opened handle with their own Content-Type, `nosniff` and an
+  `inline` disposition. A hard link placed inside an allowed folder is an
+  ordinary file there, so allowed folders should hold media only.
 - Management routes (`/api/accounts/*`, `/api/sessions/*`, `/api/secrets/*`)
   require the vault; secrets are write-only, and deleting one re-checks the
   master password (403 on mismatch, so the browser session survives).

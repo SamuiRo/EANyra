@@ -460,7 +460,10 @@ one-time access token; the page then offers to create the vault.
   `context_get`. A draft's media plan (ordered images, screenshots or carousel
   slides with status todo/ready and an optional file) is shown and edited on
   the card, with its finished document (`document_file`, the carousel PDF that
-  EAVexa renders) as a link.
+  EAVexa renders) as a link. Local files are shown (slide previews as
+  thumbnails, the PDF opens) only from the allowed media folders: `MEDIA_DIR`
+  (`<DATA_DIR>/media`) and `MEDIA_EXTRA_DIRS`; anything else shows its path and
+  a warning and is never read.
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.

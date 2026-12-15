@@ -13,6 +13,9 @@
  *   - request bodies are JSON and capped at 5 MiB
  *   - optional /mcp for AI clients: Bearer token instead of the cookie, and
  *     browser requests (any Origin) are refused
+ *   - media files (GET /api/media/file) only from the allowed media folders
+ *     (core/media/MediaFiles.js), behind the same session cookie, with their
+ *     own Content-Type and no sniffing
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -61,10 +64,11 @@ export class HttpError extends Error {
  *   info?: object,
  *   onLogin?: () => Promise<void>|void,
  *   mcp?: { handle: (req, res) => Promise<void>, token: () => Promise<string>|string },
+ *   media?: import('../core/media/MediaFiles.js').MediaFiles,
  * }} options
  *   mcp.token returns the expected Bearer token ('' disables /mcp).
  */
-export function createWebServer({ host = '127.0.0.1', port = 4450, auth, mode, tools, routes = {}, info = {}, onLogin, mcp, container = false }) {
+export function createWebServer({ host = '127.0.0.1', port = 4450, auth, mode, tools, routes = {}, info = {}, onLogin, mcp, media, container = false }) {
   if (!LOOPBACK.includes(host) && !(container && host === '0.0.0.0')) {
     throw new Error('The web server is local-only. Bind WEB_HOST to 127.0.0.1, localhost or ::1' +
       ' (0.0.0.0 only inside a container with EANYRA_CONTAINER=1, published as 127.0.0.1:<port>).');
@@ -111,6 +115,12 @@ export function createWebServer({ host = '127.0.0.1', port = 4450, auth, mode, t
       if (url.pathname === '/api/logout' && req.method === 'POST') {
         auth.logout(sessionId);
         return sendJson(res, 200, { authenticated: false }, { 'Set-Cookie': auth.clearCookie() });
+      }
+
+      if (url.pathname === '/api/media/file' && req.method === 'GET') {
+        if (!media) throw new HttpError(404, 'Not found');
+        await sendMediaFile(res, media, url.searchParams.get('path'));
+        return;
       }
 
       const toolMatch = url.pathname.match(/^\/api\/tools\/([a-z_]+)$/);
@@ -205,4 +215,31 @@ async function sendStatic(res, file, type) {
   const body = await fs.readFile(path.join(PUBLIC_DIR, file));
   res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'no-cache' });
   res.end(body);
+}
+
+/** A checked media file, streamed from the handle that MediaFiles opened. */
+async function sendMediaFile(res, media, value) {
+  let file;
+  try {
+    file = await media.open(value ?? '');
+  } catch (error) {
+    throw new HttpError(error.status ?? 404, error.message);
+  }
+  try {
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      // The browser's PDF viewer needs to run in the frame of the file itself.
+      ...(file.kind === 'pdf' ? { 'Content-Security-Policy': "default-src 'none'; object-src 'self'; frame-ancestors 'none'" } : {}),
+      'Content-Type': file.type,
+      'Content-Length': file.size,
+      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      'Cache-Control': 'private, no-cache',
+    });
+    for await (const chunk of file.handle.createReadStream({ autoClose: false })) {
+      if (!res.write(chunk)) await new Promise(resolve => res.once('drain', resolve));
+    }
+    res.end();
+  } finally {
+    await file.handle.close();
+  }
 }

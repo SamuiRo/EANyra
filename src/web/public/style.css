@@ -229,3 +229,8 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
 
 .draft-document { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .draft-document .mono { overflow-wrap: anywhere; }
+
+.media-file { display: inline-flex; flex-direction: column; gap: 4px; max-width: 100%; }
+.media-file .mono { overflow-wrap: anywhere; }
+.media-warning { color: var(--warn); font-size: 12px; }
+.media-thumb { display: block; max-height: 180px; max-width: min(100%, 240px); border-radius: 6px; background: var(--inset); }

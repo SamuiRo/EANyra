@@ -99,10 +99,20 @@ Different instance directories share the root settings unless overridden externa
 | `DATA_DIR` | `data/` |
 | `DB_PATH` | `<DATA_DIR>/pot.sqlite` |
 | `EXPORTS_DIR` | `<DATA_DIR>/exports/` |
+| `MEDIA_DIR` | `<DATA_DIR>/media/` (created by `serve`; draft files the web UI may show) |
+| `MEDIA_EXTRA_DIRS` | none; more folders whose files the web UI may show, `;`-separated on Windows (`:` elsewhere) |
 | `BROWSER_DATA_PATH` | `<DATA_DIR>/nyra/` |
 | `BROWSER_COOKIES_PATH` | `<DATA_DIR>/cookies.json` |
 | `BROWSER_COOKIES_IMPORT_PATH` | `<DATA_DIR>/imports/cookies.json` (default `import-cookies` input) |
 | `LINKEDIN_IMPORTS_DIR` | `<DATA_DIR>/imports/` |
+
+**Media folders.** The draft card shows slide previews and the carousel PDF
+only for files inside `MEDIA_DIR` or a `MEDIA_EXTRA_DIRS` folder. Point EAVexa
+at `MEDIA_DIR` (its `DRAFT_OUTPUT_DIR`), or add EAVexa's output folder to
+`MEDIA_EXTRA_DIRS` and restart `serve`. A file anywhere else is never read:
+the card shows its path and «поза дозволеними теками». Add only folders that
+hold nothing but media: everything of a shown type inside them can be opened
+from the logged-in web UI.
 
 The template `.env` explicitly specifies standard paths. If you change DATA_DIR,
 update or remove the dependent path overrides so they follow the new default.

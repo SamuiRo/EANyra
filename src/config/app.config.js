@@ -36,6 +36,14 @@ export const PATHS = {
   accountsConfig: envPath('ACCOUNTS_CONFIG_PATH', path.join(INSTANCE_DIR, 'accounts.json')),
   contextDir:      envPath('CONTEXT_DIR', path.join(INSTANCE_DIR, 'context')),
   exportsDir:      envPath('EXPORTS_DIR', path.join(DATA_DIR, 'exports')),
+  /**
+   * Folders whose files (slide previews, carousel PDFs) the web UI may show:
+   * EANyra's own media folder and MEDIA_EXTRA_DIRS (e.g. EAVexa's output
+   * folder), separated by «;» on Windows and «:» elsewhere.
+   */
+  mediaDir:        envPath('MEDIA_DIR', path.join(DATA_DIR, 'media')),
+  mediaExtraDirs:  (process.env.MEDIA_EXTRA_DIRS ?? '').split(path.delimiter).map(dir => dir.trim()).filter(Boolean)
+    .map(dir => path.resolve(INSTANCE_DIR, dir)),
   /** Encrypted credentials (AES-256-GCM, master password). */
   vaultFile:       envPath('VAULT_PATH', path.join(INSTANCE_DIR, 'secrets.vault')),
   /** Where problem alerts go (Telegram bot, Discord webhook). No secrets. */

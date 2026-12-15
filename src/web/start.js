@@ -24,6 +24,7 @@ import { UserContextRepository } from '../core/teapot/repositories/UserContextRe
 import { print } from '../shared/utils.js';
 import { WebAuth, tokenVerifier } from './auth.js';
 import { createWebServer } from './server.js';
+import { MediaFiles, MediaFileError } from '../core/media/MediaFiles.js';
 import { createMcpServer, McpHttpSessions } from '../core/mcp/mcpServer.js';
 import { Credentials } from '../core/secrets/Credentials.js';
 import { loadNotifyConfig } from '../config/notifyConfig.js';
@@ -86,6 +87,9 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
   };
   const SETTABLE = { 'github': 'token', 'telegram-bot': 'token', 'discord-bot': 'token' };
 
+  // EANyra's own media folder exists from the start, so EAVexa can write into it.
+  const media = new MediaFiles({ mediaDir: PATHS.mediaDir, extraDirs: PATHS.mediaExtraDirs });
+  await fs.mkdir(PATHS.mediaDir, { recursive: true }).catch(() => {});
   const routes = {
     ...buildSetupRoutes({ onCreated: () => { hasVault = true; print('Vault created from the browser; log in with the master password from now on.', 'success'); } }),
     ...buildSettingsRoutes({ hasVault: () => hasVault, sequelize: models?.UserContext?.sequelize, jobs }),
@@ -177,6 +181,8 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
       const { updated, skipped, errors, warnings } = await new UserContextRepository(models).sync();
       return { updated, skipped, errors, warnings };
     },
+    // Which files of a draft card the UI may show (slide previews, the PDF).
+    'POST /api/media/check': async ({ body }) => checkMediaFiles(media, body.paths),
     // Drafts written by the author in the browser (the AI uses draft_create).
     'POST /api/drafts': async ({ body }) => content.createDraft({
       platform: body.platform, account: body.account || undefined, persona: body.persona || undefined,
@@ -223,7 +229,7 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
     ? new McpHttpSessions({ createServer: () => createMcpServer({ tools, log: message => print(`[mcp] ${message}`, 'system') }) })
     : null;
   const server = createWebServer({
-    host, port, auth, mode: () => (hasVault ? 'vault' : 'token'), tools, routes,
+    host, port, auth, mode: () => (hasVault ? 'vault' : 'token'), tools, routes, media,
     container: process.env.EANYRA_CONTAINER === '1',
     info: { version: PKG.version, scheduler: schedule, mcp },
     ...(mcpSessions ? {
@@ -286,4 +292,25 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
     await mcpDb.closeDb().catch(() => {});
   };
   return { server, url, shutdown };
+}
+
+/**
+ * For each local path of a draft card: whether the web UI may show it, and the
+ * URL to show it with; otherwise why not. http(s) links are left to the card.
+ */
+export async function checkMediaFiles(media, paths) {
+  if (!Array.isArray(paths) || paths.length > 100 || paths.some(value => typeof value !== 'string')) {
+    throw Object.assign(new Error('paths must be a list of at most 100 strings.'), { status: 400 });
+  }
+  const files = {};
+  for (const value of new Set(paths)) {
+    try {
+      const file = await media.resolve(value);
+      files[value] = { ok: true, kind: file.kind, size: file.size, url: `/api/media/file?path=${encodeURIComponent(value)}` };
+    } catch (error) {
+      if (!(error instanceof MediaFileError)) throw error;
+      files[value] = { ok: false, reason: error.reason, message: error.message };
+    }
+  }
+  return { roots: media.roots, files };
 }

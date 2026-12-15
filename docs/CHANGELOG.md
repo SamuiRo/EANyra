@@ -7,6 +7,30 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.12.0 — 2026-12-15
+
+The draft card shows the files of its media plan: slide previews and the
+carousel PDF, from the allowed media folders only.
+
+### Added
+
+- **Media folders.** `MEDIA_DIR` (default `<DATA_DIR>/media`, created by
+  `serve`) and `MEDIA_EXTRA_DIRS` (more folders, e.g. EAVexa's output folder;
+  `;`-separated on Windows) list the folders whose files the web UI may show.
+  To see EAVexa's previews and PDF on the card, set EAVexa's
+  `DRAFT_OUTPUT_DIR` to `MEDIA_DIR`, or add its folder to `MEDIA_EXTRA_DIRS`
+  and restart `serve`.
+- **Web UI.** A local file of the media plan shows as a thumbnail (images) or
+  a link (PDF, video) that opens it; `document_file` opens the PDF. A file
+  outside the allowed folders, missing, or of another type shows its path and
+  why it is not shown (the allowed folders in the tooltip).
+- **`GET /api/media/file`** and **`POST /api/media/check`** (logged-in web UI
+  only). Paths are checked before any read: one line, no UNC, device or
+  alternate-stream paths, `..` normalized, inside an allowed folder both as
+  written and after following symlinks and junctions, regular files of the
+  shown types only (png, jpg, webp, gif, pdf, mp4, webm; no SVG, EAVexa's
+  `*.meta.json` is not shown).
+
 ## 5.11.0 — 2026-12-15
 
 A draft can carry its finished document: the PDF of a LinkedIn carousel.
