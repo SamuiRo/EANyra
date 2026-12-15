@@ -698,7 +698,14 @@ The registered MCP API is designed to expose:
   post format and what the post tests;
 - `telegram_publisher_info`, `telegram_publish_targets`;
 - `telegram_post_prepare`, `telegram_post_publish`, `telegram_post_get` for
-  explicit Telegram publishing with durable draft and delivery state.
+  explicit Telegram publishing with durable draft and delivery state;
+- instance administration: `context_files_list`, `context_file_read`,
+  `context_file_save` (persona and project files, validated and synced),
+  `account_save`, `account_archive`, `account_persona_set`, `platforms_list`,
+  `linkedin_import`, `linkedin_imports_list`, `backup_create`,
+  `drafts_persona_fix`, `sessions_status`, `notify_status`. Secrets, logins,
+  deleting data and publishing to X/LinkedIn stay with the author; the full
+  coverage table is [docs/MCP_COVERAGE.md](docs/MCP_COVERAGE.md).
 
 Configuration loads `.env` and resolves relative runtime paths from
 the selected instance even when an MCP client starts elsewhere. Use `npm run mcp` for a

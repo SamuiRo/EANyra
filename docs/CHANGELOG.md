@@ -7,6 +7,34 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.19.0 — 2026-12-16
+
+Agents reach the instance's administration over MCP: persona and project
+files, accounts, LinkedIn export imports, backups, login and alert status.
+The full table of what is open and what stays with the author (with reasons):
+`docs/MCP_COVERAGE.md`.
+
+### Added
+
+- **Context files:** `context_files_list`, `context_file_read` (a template for
+  a new persona or project), `context_file_save` (validated like the web UI,
+  `validate_only`, then synced in a worker so `context_get` sees it). Isolated
+  personas and the projects only they talk about stay out of the list; a
+  persona's `disclosure` is changed by the author only; nothing is deleted.
+- **Accounts:** `platforms_list`, `account_save` (display name, active, import
+  file, Discord filter — not the login or Telegram publishing),
+  `account_archive`, `account_persona_set`.
+- **LinkedIn export:** `linkedin_import` (Shares.csv text → the account's
+  import file → a collection job), `linkedin_imports_list`.
+- **Maintenance and state:** `backup_create` (never the plaintext `.env`),
+  `drafts_persona_fix` (dry run unless `apply`), `sessions_status` (names and
+  states only), `notify_status` (sends nothing).
+
+### Not opened, on purpose
+
+- Secrets, the vault, logins, tokens; deleting data; publishing to X and
+  LinkedIn; draft review; alert channel setup; sending alerts. See the table.
+
 ## 5.18.0 — 2026-12-15
 
 LinkedIn profile viewers over the past 7 days have a field of their own, for
