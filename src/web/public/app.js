@@ -45,9 +45,10 @@ const fmt = n => (n === null || n === undefined ? '—' : Number(n).toLocaleStri
 // ── API ───────────────────────────────────────────────────────────────────────
 
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -63,7 +64,7 @@ async function api(path, { method = 'GET', body } = {}) {
     showLogin();
     throw new ApiError(401, 'Сесія завершилась. Увійдіть знову.');
   }
-  if (!response.ok) throw new ApiError(response.status, data.error ?? `HTTP ${response.status}`);
+  if (!response.ok) throw new ApiError(response.status, data.error ?? `HTTP ${response.status}`, data.code ?? null);
   return data;
 }
 
@@ -1645,6 +1646,7 @@ function renderContentDraft(draft) {
       draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
       draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
       draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+      open && !sending && draft.media_summary?.carousel && carouselAction(draft),
       draft.document_file && h('div', { class: 'draft-document' },
         h('span', { class: 'muted' }, 'Документ (PDF)'),
         mediaFile(draft.document_file, { label: documentName(draft.document_file) })),
@@ -1718,6 +1720,57 @@ function mediaFile(file, { label = 'файл ↗', preview = false } = {}) {
       h('span', { class: 'media-warning', title: `${result.message ?? ''}${where}` }, MEDIA_FILE_PROBLEM[result.reason] ?? result.reason));
   }).catch(() => node.replaceChildren(h('span', { class: 'mono' }, file)));
   return node;
+}
+
+/** Why «Зробити карусель» did not work, by the code EANyra answers with. */
+const CAROUSEL_PROBLEM = {
+  not_configured: 'EAVexa не налаштована: додайте EAVEXA_URL і EAVEXA_API_KEY у .env EANyra і перезапустіть EANyra.',
+  unreachable: 'EAVexa не відповідає. Запустіть eavexa serve і спробуйте ще раз.',
+  unauthorized: 'EAVexa не прийняла ключ: EAVEXA_API_KEY у .env EANyra має збігатися з ключем eavexa serve.',
+  timeout: 'EAVexa не встигла зробити карусель. Спробуйте ще раз або збільште EAVEXA_TIMEOUT_MS.',
+  render_failed: 'EAVexa не змогла зробити карусель.',
+  bad_response: 'EAVexa відповіла не так, як очікувалось.',
+  no_slides: 'У медіа-плані немає слайдів.',
+  published: 'Опубліковану чернетку не змінюємо.',
+  busy: 'Карусель цієї чернетки вже робиться.',
+  changed: 'Слайди змінились, поки робилась карусель. Зробіть її ще раз.',
+};
+
+/**
+ * «Зробити карусель»: EAVexa renders the slides into a PDF and one preview per
+ * slide; the card then shows them. A failure changes nothing on the draft.
+ */
+function carouselAction(draft) {
+  const slides = draft.media.filter(item => item.kind === 'slide').length;
+  const label = draft.document_file ? 'Зробити карусель заново' : 'Зробити карусель';
+  const state = h('span', { class: 'muted', role: 'status' }, `${slides} ${slides === 1 ? 'слайд' : slides < 5 ? 'слайди' : 'слайдів'} → PDF і превʼю`);
+  const problem = h('div', { class: 'carousel-problem', role: 'alert', hidden: true });
+  const button = h('button', { class: 'small' }, label);
+  button.onclick = async () => {
+    problem.hidden = true;
+    if (session?.carousel === false) {
+      problem.replaceChildren(h('p', { class: 'error' }, CAROUSEL_PROBLEM.not_configured));
+      problem.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Роблю карусель…';
+    state.textContent = 'EAVexa рендерить слайди, це може тривати хвилину.';
+    try {
+      const result = await tool('draft_make_carousel', { id: draft.id });
+      toast(`Карусель готова: ${result.carousel.slides} сл., PDF прикріплено.`);
+      VIEWS.content.reload?.();
+    } catch (error) {
+      const known = CAROUSEL_PROBLEM[error.code];
+      const detail = known && ['render_failed', 'bad_response'].includes(error.code);
+      problem.replaceChildren(h('p', { class: 'error' }, known ?? error.message), ...(detail ? [h('p', { class: 'muted preserve' }, error.message)] : []));
+      problem.hidden = false;
+      button.disabled = false;
+      button.textContent = label;
+      state.textContent = 'Чернетку не змінено.';
+    }
+  };
+  return h('div', { class: 'carousel-action stack' }, h('div', { class: 'row' }, button, state), problem);
 }
 
 /** A media item as draft_update takes it (no position, no empty file). */

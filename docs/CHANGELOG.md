@@ -7,6 +7,30 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.14.0 — 2026-12-15
+
+A draft's carousel can be made from EANyra: EAVexa renders the slides, the
+card shows the previews and the PDF.
+
+### Added
+
+- **«Зробити карусель» on the draft card and `draft_make_carousel` (MCP).**
+  For an open draft whose media plan has slides, EANyra calls EAVexa
+  `POST /v1/drafts/carousel` (EAVexa ≥ 2.4.0) with the draft's media plan and
+  `out_dir` = `MEDIA_DIR`, then saves the answer itself: slides become ready
+  with their preview as `file`, the PDF becomes `document_file`; other media
+  items stay as they are. If EAVexa is not set up or not running, refuses the
+  key, times out or cannot render, or the slides changed during the render,
+  the card / MCP says so and the draft is not changed. Published drafts are
+  refused before EAVexa is called.
+- **Settings** (instance `.env`): `EAVEXA_URL` (empty = off), `EAVEXA_API_KEY`
+  (sent as `X-API-Key`; never logged or returned), `EAVEXA_TIMEOUT_MS`
+  (default 120000), `EAVEXA_CAROUSEL_TEMPLATE`, `EAVEXA_CAROUSEL_FORMAT`.
+  EAVexa has to run on the same machine, since it writes into `MEDIA_DIR`.
+- A web API error may carry a `code` next to `error` (here the carousel
+  problem: `not_configured`, `unreachable`, `unauthorized`, `timeout`,
+  `render_failed`, …), so the UI can explain it.
+
 ## 5.13.0 — 2026-12-15
 
 Drafts written before personas owned accounts can be given the right persona.

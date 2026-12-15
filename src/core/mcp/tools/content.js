@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 
-import { PATHS } from '../../../config/app.config.js';
+import { PATHS, EAVEXA } from '../../../config/app.config.js';
 import { validateAccounts } from '../../../config/accountConfig.js';
 import { PLATFORM_CATALOG, MANUAL_METRICS_PLATFORMS } from '../../../platforms/catalog.js';
 import * as mcpDb from '../db.js';
@@ -8,6 +8,8 @@ import { loadPersonas } from '../personas.js';
 import { loadGlobalContext } from '../context.js';
 import { ContentService, DRAFT_STATUSES, MEDIA_KINDS, MEDIA_STATUSES } from '../../services/ContentService.js';
 import { mcpExecutor } from '../../services/sql.js';
+import { CarouselService } from '../../services/CarouselService.js';
+import { EAVexaClient } from '../../media/EAVexaClient.js';
 import { PROFILE_METRICS, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
 import {
   POST_ANALYTICS_COUNTS, POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK, POST_FORMATS, MAX_DEMOGRAPHICS,
@@ -22,6 +24,7 @@ import {
  *   draft_create / drafts_list / draft_get / draft_update
  *   draft_prepare_telegram — turn a Telegram draft into a publishable request
  *   draft_mark_published   — record a post the author published (X, LinkedIn)
+ *   draft_make_carousel    — render the draft's slides with EAVexa, attach PDF + previews
  */
 
 /** The media plan of a draft, shared by draft_create and draft_update. */
@@ -53,11 +56,22 @@ export function createContentService() {
   });
 }
 
+/** EAVexa renders into EANyra's media folder, so the card can show the files. */
+export function createCarouselService(content) {
+  return new CarouselService({
+    content,
+    eavexa: new EAVexaClient({ url: EAVEXA.url, apiKey: EAVEXA.apiKey, timeoutMs: EAVEXA.timeoutMs }),
+    outDir: PATHS.mediaDir,
+    template: EAVEXA.template,
+    format: EAVEXA.format,
+  });
+}
+
 /**
  * @param {{ publications: import('../TelegramPublishRequests.js').TelegramPublishRequests,
- *           content?: ContentService }} deps
+ *           content?: ContentService, carousel?: CarouselService }} deps
  */
-export function buildContentTools({ publications, content = createContentService() }) {
+export function buildContentTools({ publications, content = createContentService(), carousel = createCarouselService(content) }) {
   const id = { type: 'integer', minimum: 1, description: 'Draft id from draft_create or drafts_list.' };
   return [
     {
@@ -192,6 +206,25 @@ export function buildContentTools({ publications, content = createContentService
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       handler: ({ id: draftId, ...changes }, scope) => content.updateDraft(draftId, changes, scope),
+    },
+    {
+      name: 'draft_make_carousel',
+      description: 'Make the carousel of a draft with EAVexa: every media item of kind "slide" becomes one PDF page ' +
+        '(its description is the text on the slide). EAVexa writes the PDF and one PNG preview per slide into EANyra\'s ' +
+        'media folder; the slides become ready with their preview as file and the PDF becomes document_file. ' +
+        'Running it again replaces them. Fails, changing nothing, when EAVexa is not set up or not running, refuses the ' +
+        'key, times out or cannot render, when the slides changed meanwhile, and for published drafts. Can take a minute.',
+      inputSchema: {
+        type: 'object', required: ['id'],
+        properties: {
+          id,
+          template: { type: 'string', minLength: 1, maxLength: 200, description: 'EAVexa template; default EAVEXA_CAROUSEL_TEMPLATE or EAVexa\'s own default.' },
+          format: { type: 'string', minLength: 1, maxLength: 100, description: 'EAVexa format, e.g. post_portrait; default the template\'s.' },
+          title: { type: 'string', minLength: 1, maxLength: 200, description: 'PDF title; default draft_<id>.' },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      handler: ({ id: draftId, ...options }, scope) => carousel.makeCarousel(draftId, options, scope),
     },
     {
       name: 'draft_mark_published',

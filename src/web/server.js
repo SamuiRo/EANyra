@@ -143,7 +143,9 @@ export function createWebServer({ host = '127.0.0.1', port = 4450, auth, mode, t
     } catch (error) {
       const status = error.status ?? 500;
       if (!error.status) process.stderr.write(`[eanyra-web] ${req.method} ${req.url}: ${error.stack ?? error.message}\n`);
-      if (!res.headersSent) sendJson(res, status, { error: error.message });
+      // A handled error may name its kind (e.g. a carousel problem) for the UI to explain.
+      const code = error.status && typeof error.code === 'string' ? { code: error.code } : {};
+      if (!res.headersSent) sendJson(res, status, { error: error.message, ...code });
       else res.end();
     }
   });

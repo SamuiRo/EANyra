@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 
-import { PATHS, PKG, WEB } from '../config/app.config.js';
+import { PATHS, PKG, WEB, EAVEXA } from '../config/app.config.js';
 import { validateAccounts } from '../config/accountConfig.js';
 import { PLATFORM_CATALOG } from '../platforms/catalog.js';
 import { ScrapeJobs } from '../core/mcp/ScrapeJobs.js';
@@ -25,6 +25,7 @@ import { print } from '../shared/utils.js';
 import { WebAuth, tokenVerifier } from './auth.js';
 import { createWebServer } from './server.js';
 import { MediaFiles, MediaFileError } from '../core/media/MediaFiles.js';
+import { EAVexaClient } from '../core/media/EAVexaClient.js';
 import { createMcpServer, McpHttpSessions } from '../core/mcp/mcpServer.js';
 import { Credentials } from '../core/secrets/Credentials.js';
 import { loadNotifyConfig } from '../config/notifyConfig.js';
@@ -231,7 +232,8 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
   const server = createWebServer({
     host, port, auth, mode: () => (hasVault ? 'vault' : 'token'), tools, routes, media,
     container: process.env.EANYRA_CONTAINER === '1',
-    info: { version: PKG.version, scheduler: schedule, mcp },
+    // carousel: whether «Зробити карусель» is set up (EAVEXA_URL); never the address or key.
+    info: { version: PKG.version, scheduler: schedule, mcp, carousel: new EAVexaClient({ url: EAVEXA.url }).configured },
     ...(mcpSessions ? {
       mcp: {
         handle: (req, res) => mcpSessions.handle(req, res),

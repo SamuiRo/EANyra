@@ -50,6 +50,19 @@ export const PATHS = {
   notificationsConfig: envPath('NOTIFICATIONS_CONFIG_PATH', path.join(INSTANCE_DIR, 'notifications.json')),
 };
 
+/**
+ * EAVexa renders a draft's carousel (POST /v1/drafts/carousel) into the media
+ * folder. Unset EAVEXA_URL = the «Зробити карусель» action is off. The API
+ * key comes only from the environment / .env and is never logged.
+ */
+export const EAVEXA = {
+  url:       (process.env.EAVEXA_URL ?? '').trim(),
+  apiKey:    process.env.EAVEXA_API_KEY ?? '',
+  timeoutMs: envNumber('EAVEXA_TIMEOUT_MS', 120_000),
+  template:  (process.env.EAVEXA_CAROUSEL_TEMPLATE ?? '').trim(),
+  format:    (process.env.EAVEXA_CAROUSEL_FORMAT ?? '').trim(),
+};
+
 export const VAULT = {
   /** Windows DPAPI-protected copy of the vault key ("remember on this device"). */
   rememberFile: envPath('VAULT_REMEMBER_PATH', `${PATHS.vaultFile}.dpapi`),

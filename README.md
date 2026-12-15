@@ -367,6 +367,7 @@ content_plan_get ─► context_get(persona) ─► signals_get ─► posts_get
 | `draft_create` / `draft_update` / `drafts_list` / `draft_get` | Drafts per platform and account; persona derived from the account; source `signal_ids`; every text kept as a revision; `reason` for a rejected draft |
 | `draft_prepare_telegram` | Turn a Telegram draft into an outbox request; publishing still needs `telegram_post_publish` and approval |
 | `draft_mark_published` | Record a post the author published themselves; marks its signals used |
+| `draft_make_carousel` | Render the draft's slides with EAVexa (`EAVEXA_URL`) into `MEDIA_DIR`; attaches the slide previews and the PDF (`document_file`) |
 | `content_performance_get` | How published drafts performed vs. the account's median post, by signal type and AI vs. author |
 
 After each collection, published drafts are linked to the collected post by
@@ -463,7 +464,11 @@ one-time access token; the page then offers to create the vault.
   EAVexa renders) as a link. Local files are shown (slide previews as
   thumbnails, the PDF opens) only from the allowed media folders: `MEDIA_DIR`
   (`<DATA_DIR>/media`) and `MEDIA_EXTRA_DIRS`; anything else shows its path and
-  a warning and is never read.
+  a warning and is never read. With `EAVEXA_URL` set, «Зробити карусель» (or
+  the MCP tool `draft_make_carousel`) asks EAVexa (`POST /v1/drafts/carousel`,
+  EAVexa ≥ 2.4.0) to render the slides into `MEDIA_DIR` and attaches the slide
+  previews and the PDF to the draft; a failure is explained on the card and
+  changes nothing. Published drafts are never changed.
 - **Огляд:** collection health, freshness per platform, accounts needing
   attention with their last error, recent runs with per-account outcomes,
   one-click collection per platform or for everything.
@@ -727,7 +732,10 @@ Runtime configuration is centralized in `src/config/app.config.js`.
 - Telegram: `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION`,
   `TELEGRAM_PUBLISH_TRANSPORT` (default `bot`), `TELEGRAM_BOT_TOKEN`,
   `TELEGRAM_FETCH_LIMIT`, `TELEGRAM_INITIAL_POSTS_PER_ACCOUNT`,
-  `TELEGRAM_MAX_PAGES_PER_ACCOUNT`, and overlap options.
+  `TELEGRAM_MAX_PAGES_PER_ACCOUNT`, and overlap options;
+- media and EAVexa: `MEDIA_DIR`, `MEDIA_EXTRA_DIRS`, `EAVEXA_URL`,
+  `EAVEXA_API_KEY` (secret, local `.env` only), `EAVEXA_TIMEOUT_MS`,
+  `EAVEXA_CAROUSEL_TEMPLATE`, `EAVEXA_CAROUSEL_FORMAT`.
 
 ## Documentation
 
