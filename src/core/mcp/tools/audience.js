@@ -3,6 +3,9 @@ import { mcpExecutor } from '../../services/sql.js';
 import { ChannelStatsRepository, utcDay } from '../../teapot/repositories/ChannelStatsRepository.js';
 import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
 import { personaIndex, personaProperty, personaScopeCondition } from '../personas.js';
+import { REPORTS } from '../../../config/app.config.js';
+import { replyRoutine, UNKNOWN_REASONS } from '../../services/ReplyRoutine.js';
+import { isTimeZone } from '../../../shared/zonedDay.js';
 
 /**
  * src/core/mcp/tools/audience.js
@@ -14,6 +17,8 @@ import { personaIndex, personaProperty, personaScopeCondition } from '../persona
  * from the snapshot every X collection (scraper_run platform twitter) stores.
  * linkedin_profile_stats — LinkedIn profile numbers the author entered by
  * hand (linkedin_profile_metrics_record), with history and change.
+ * twitter_reply_routine — on how many local days the author replied under
+ * other people's X posts, replies per day, and which days are unknown.
  */
 
 const MS_PER_DAY = 86_400_000;
@@ -107,6 +112,43 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
         });
       }
       return { days, from_day: fromDay, count: profiles.length, profiles };
+    },
+  }, {
+    name: 'twitter_reply_routine',
+    description:
+      'The X reply routine: per local day (REPORT_TIMEZONE, default Europe/Kyiv) how many replies the author wrote ' +
+      'under other people\'s posts, on how many of the last N days (default 28) there was at least one, the average ' +
+      'per day, and whether the target (default 20 days) is met. Replies in the author\'s own thread do not count. ' +
+      'A day is "replied", "none" (an X collection read the replies timeline across the whole day and found none) or ' +
+      '"unknown" with a reason (replies tab did not open, not collected, partly collected, reply target unknown, day ' +
+      'not over) — unknown is never zero. Data come from X collection (scraper_run with platform twitter); run it ' +
+      'first for fresh numbers. Without persona, profiles of personas that must be named are not returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        persona: personaProperty,
+        account: { type: 'string', minLength: 1, description: 'Profile username, with or without "twitter/" or "@".' },
+        days: { type: 'integer', minimum: 1, maximum: 90, default: 28, description: 'Window in local days, today included.' },
+        target_days: { type: 'integer', minimum: 1, maximum: 90, default: 20, description: 'Days with replies the routine asks for.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async handler({ persona, account, days = 28, target_days: targetDays = 20 } = {}, scope) {
+      if (!isTimeZone(REPORTS.timeZone)) throw new Error(`REPORT_TIMEZONE "${REPORTS.timeZone}" is not a time zone (e.g. Europe/Kyiv).`);
+      const rows = await platformAccounts(db, 'twitter', { persona, account, scope });
+      const personas = await personaIndex();
+      const profiles = [];
+      for (const row of rows) {
+        const routine = await replyRoutine(db, {
+          accountId: row.id, username: row.username, days, targetDays: Math.min(targetDays, days), timeZone: REPORTS.timeZone,
+        });
+        profiles.push({
+          account: `twitter/${row.username}`,
+          persona: personas.get(`twitter/${row.username}`) ?? personas.get(`twitter/${row.username.toLowerCase()}`) ?? null,
+          ...routine,
+        });
+      }
+      return { count: profiles.length, unknown_reasons: UNKNOWN_REASONS, profiles };
     },
   }, {
     name: 'telegram_channel_stats',

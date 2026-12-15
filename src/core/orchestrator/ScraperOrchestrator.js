@@ -39,6 +39,7 @@ import { ScraperRunRepository } from '../teapot/repositories/ScraperRunRepositor
 import { SourceStateRepository } from '../teapot/repositories/SourceStateRepository.js';
 import { LinkedinImportRepository } from '../teapot/repositories/LinkedinImportRepository.js';
 import { ChannelStatsRepository } from '../teapot/repositories/ChannelStatsRepository.js';
+import { TimelineReadRepository } from '../teapot/repositories/TimelineReadRepository.js';
 import { SourceCollector, sourceCredentials } from '../sources/SourceCollector.js';
 import { linkPublishedDrafts } from '../services/draftLinks.js';
 import { sequelizeExecutor } from '../services/sql.js';
@@ -91,6 +92,7 @@ export class ScraperOrchestrator {
     this.linkedinImports = sequelize ? new LinkedinImportRepository(sequelize) : null;
     this.db             = sequelize ? sequelizeExecutor(sequelize) : null;
     this.channelStats   = this.db ? new ChannelStatsRepository(this.db) : null;
+    this.timelineReads  = this.db ? new TimelineReadRepository(this.db) : null;
   }
 
   // ── Public API ────────────────────────────────────────────────────────────
@@ -310,7 +312,7 @@ export class ScraperOrchestrator {
       runtime: this.#runtime,
       repos: {
         postRepo: this.postRepo, signalRepo: this.signalRepo, stateRepo: this.stateRepo,
-        linkedinImports: this.linkedinImports, channelStats: this.channelStats,
+        linkedinImports: this.linkedinImports, channelStats: this.channelStats, timelineReads: this.timelineReads,
       },
     });
     // Drop malformed records instead of failing the whole account's batch.

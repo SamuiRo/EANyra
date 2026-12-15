@@ -7,6 +7,43 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.15.0 — 2026-12-15
+
+The X reply routine can be counted: replies under other people's posts per
+Kyiv day, and on how many of the last 28 days there was at least one.
+
+### Added
+
+- **`twitter_reply_routine` (MCP).** Per X profile and local day
+  (`REPORT_TIMEZONE`, default `Europe/Kyiv`): replies under other people's
+  posts, replies in the author's own thread (not counted), the number of days
+  with at least one reply in the window (default 28) against a target (default
+  20), and the average per known day. A day without replies is `none` only when
+  a collection read the replies timeline across the whole day; otherwise it is
+  `unknown` with a reason (replies tab did not open, not collected, partly
+  collected, reply target unknown, day not over) — never zero.
+- **Who a reply answers.** `posts.reply_to` (X screen name) from GraphQL;
+  filled in on later collections, never cleared by a DOM-only read.
+- **What each X collection read** (table `timeline_reads`): the Posts +
+  Replies timeline or, after the silent fallback, only Posts, and the stretch
+  of time it saw without gaps. The pinned tweet never widens it. A run whose
+  replies tab did not open now says so in its outcome.
+
+### Changed
+
+- **X daily top-up reads back to the previous replies read** (the first time
+  after this version: 28 local days back) instead of stopping at
+  `POSTS_PER_ACCOUNT` items, at most `MAX_POSTS_PER_ACCOUNT` (default 200), so
+  a day with many replies is no longer cut off. The first X collection after
+  upgrading therefore reads more than usual.
+
+### Upgrading
+
+- One additive migration (`20261215_x_reply_routine`: column `posts.reply_to`,
+  table `timeline_reads`); it runs on the next start. Back up first
+  (`npm run nyra -- backup`). Replies collected before have no target and show
+  as `reply_target_unknown` until a collection reads them again.
+
 ## 5.14.0 — 2026-12-15
 
 A draft's carousel can be made from EANyra: EAVexa renders the slides, the

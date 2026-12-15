@@ -247,6 +247,36 @@ twitter_profile_stats({"account":"twitter/example_brand"})
 повертаються лише з їхньою персоною. Історія починається з першого збору
 після v5.4.0.
 
+### Рутина реплаїв X
+
+Скільки реплаїв під **чужими** постами автор написав по днях (місцевий час,
+`REPORT_TIMEZONE`, типово Europe/Kyiv) і в скільки днів з останніх 28 був хоча
+б один:
+
+```text
+twitter_reply_routine({"persona":"example-brand"})
+twitter_reply_routine({"account":"twitter/example_brand","days":28,"target_days":20})
+```
+
+Відповідь на кожен профіль: `summary` (`days_with_replies`,
+`days_without_replies`, `days_unknown`, `replies_to_others`,
+`own_thread_replies`, `average_per_known_day`), `target` (`met`, `missing`) і
+`per_day` від нового до старого. День має статус:
+
+- `replied` — є хоча б один реплай під чужим постом (`complete: false`, якщо
+  день прочитано не повністю і реплаїв могло бути більше);
+- `none` — збір X прочитав вкладку з реплаями за весь день і реплаїв не було;
+- `unknown` з `reason` — сказати не можна, і це **не нуль**:
+  `replies_tab_not_opened` (вкладка з реплаями не відкрилась, прочитано лише
+  пости), `not_collected`, `partly_collected`, `reply_target_unknown` (реплаї,
+  зібрані до v5.15.0, або прочитані без GraphQL) чи `day_not_over`.
+
+Відповіді у власному треді (`reply_to` = сам автор) не рахуються. Кожен збір X
+записує, яку вкладку прочитав і за який проміжок часу (`timeline_reads`); щоденний
+дозбір читає назад до попереднього читання реплаїв (перший раз — на 28 днів),
+не більше `MAX_POSTS_PER_ACCOUNT` (200) записів. Тож після оновлення історія за
+28 днів заповнюється з наступного збору X.
+
 ### Показники профілю LinkedIn
 
 LinkedIn не віддає цифри панелі профілю, тож автор вносить їх вручну —

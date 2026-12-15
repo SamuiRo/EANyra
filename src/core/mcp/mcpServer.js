@@ -34,6 +34,8 @@ export const INSTRUCTIONS = [
   'scraper_job_get (Twitter profiles sharing one login wait several minutes between each), then query again.',
   'LinkedIn profile numbers (search appearances, profile viewers…) are not collected: when the author gives',
   'them, save them with linkedin_profile_metrics_record; linkedin_profile_stats shows the history.',
+  'The X reply routine (local days with replies under other people\'s posts, replies per day, unknown days):',
+  'twitter_reply_routine.',
   'LinkedIn post numbers (Post analytics) are entered the same way: post_analytics_record with the draft id,',
   'one snapshot each time the author reads them (e.g. after 12 hours and after 7 days); post_analytics_get.',
   'A post about a project: use that project from the persona context (description, content_angles,',

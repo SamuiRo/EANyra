@@ -42,14 +42,16 @@ function getMediaUrls(tweet, legacy) {
   return [...new Set(urls)];
 }
 
-function collectTimelineTweetResults(value, results) {
+/** Tweet results of a timeline; `pinned` marks the profile's pinned tweet (TimelinePinEntry). */
+function collectTimelineTweetResults(value, results, pinned = false) {
   if (!value || typeof value !== 'object') return;
+  const inPin = pinned || value.type === 'TimelinePinEntry';
 
   const result = value?.itemContent?.tweet_results?.result;
-  if (result) results.push(result);
+  if (result) results.push({ result, pinned: inPin });
 
   for (const child of Object.values(value)) {
-    if (child && typeof child === 'object') collectTimelineTweetResults(child, results);
+    if (child && typeof child === 'object') collectTimelineTweetResults(child, results, inPin);
   }
 }
 
@@ -89,6 +91,10 @@ export function parseGraphqlTweet(result, username) {
     media_urls:  getMediaUrls(tweet, legacy),
     is_repost:   Boolean(legacy.retweeted_status_result ?? legacy.retweeted_status_id_str),
     is_reply:    Boolean(legacy.in_reply_to_status_id_str),
+    // Who it answers: the author's own name = a reply in their own thread.
+    reply_to:    legacy.in_reply_to_status_id_str && typeof legacy.in_reply_to_screen_name === 'string'
+      ? legacy.in_reply_to_screen_name
+      : null,
     raw_url:     `${TWITTER.baseUrl}/${author}/status/${tweetId}`,
     scraped_at:  new Date(),
   };
@@ -107,9 +113,12 @@ export function parseTwitterGraphqlResponse(payload, username) {
   collectTimelineTweetResults(payload, results);
 
   const posts = new Map();
-  for (const result of results) {
+  for (const { result, pinned } of results) {
     const post = parseGraphqlTweet(result, username);
-    if (post) posts.set(post.platform_id, post);
+    if (!post) continue;
+    // Pinned stays pinned even if the same tweet also shows in the list.
+    if (pinned || posts.get(post.platform_id)?.pinned) post.pinned = true;
+    posts.set(post.platform_id, post);
   }
   return [...posts.values()];
 }

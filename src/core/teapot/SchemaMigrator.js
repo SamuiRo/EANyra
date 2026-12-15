@@ -318,6 +318,31 @@ const migrations = [
       await addColumnIfMissing(queryInterface, 'drafts', 'document_file', { type: DataTypes.TEXT, allowNull: true }, transaction);
     },
   },
+  {
+    name: '20261215_x_reply_routine',
+    async up({ queryInterface, transaction }) {
+      // Who an X reply answers (screen name): a reply under someone else's
+      // post vs. a reply in the author's own thread. NULL = not known (DOM-only
+      // posts and everything collected before this migration).
+      await addColumnIfMissing(queryInterface, 'posts', 'reply_to', { type: DataTypes.STRING(64), allowNull: true }, transaction);
+      // What each X collection actually read: the Posts + Replies timeline, or
+      // only Posts (the replies tab did not open), and which stretch of time
+      // it saw without gaps (covered_from … read_at). A day outside every
+      // replies read is «unknown», not «no replies».
+      await createTableIfMissing(queryInterface, 'timeline_reads', {
+        id:           { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+        account_id:   { type: DataTypes.INTEGER, allowNull: false, references: { model: 'accounts', key: 'id' }, onDelete: 'CASCADE' },
+        platform:     { type: DataTypes.STRING(32), allowNull: false },
+        timeline:     { type: DataTypes.STRING(16), allowNull: false },
+        items:        { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+        oldest_at:    { type: DataTypes.DATE, allowNull: true },
+        newest_at:    { type: DataTypes.DATE, allowNull: true },
+        covered_from: { type: DataTypes.DATE, allowNull: true },
+        read_at:      { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'timeline_reads', 'timeline_reads_account_read', ['account_id', 'read_at'], transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

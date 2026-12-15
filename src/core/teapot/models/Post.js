@@ -146,6 +146,12 @@ export function definePostModel(sequelize) {
       defaultValue: false,
     },
 
+    /** X: screen name the reply answers (own name = own thread); null = unknown. */
+    reply_to: {
+      type:      DataTypes.STRING(64),
+      allowNull: true,
+    },
+
     /** Visibility at time of export — e.g. "MEMBER_NETWORK" (LinkedIn). */
     visibility: {
       type:      DataTypes.STRING(64),

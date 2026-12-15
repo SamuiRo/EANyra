@@ -98,16 +98,62 @@ function mergePosts(domPosts, networkPosts) {
   return [...merged.values()];
 }
 
+/**
+ * What one scrape read: which timeline, how many of the account's own items,
+ * and the stretch of time it saw without gaps (covered_from … read_at). Only
+ * the replies timeline covers replies; the pinned tweet is out of time order
+ * and never widens the stretch.
+ *
+ * @param {object[]} posts  own posts read from the timeline (and live search)
+ * @param {{ timeline: 'replies'|'posts'|'none', readAt: Date, pinnedIds?: Set<string> }} read
+ */
+export function timelineReadReport(posts, { timeline, readAt, pinnedIds = new Set() }) {
+  const times = posts
+    .filter(post => !post.pinned && !pinnedIds.has(post.platform_id))
+    .map(post => post.posted_at)
+    .filter(at => at instanceof Date && !Number.isNaN(at.getTime()))
+    .map(at => at.getTime());
+  const oldest = times.length ? new Date(Math.min(...times)) : null;
+  return {
+    timeline,
+    items: times.length,
+    oldest_at: oldest,
+    newest_at: times.length ? new Date(Math.max(...times)) : null,
+    covered_from: timeline === 'replies' ? oldest : null,
+    read_at: readAt,
+  };
+}
+
+/**
+ * Enough read? At least `target` items and, with `until`, back to `until`
+ * (a daily top-up reads every reply since the last read), never more than
+ * `maxPosts`. The pinned tweet does not count as «back to until».
+ */
+export function enoughCollected(posts, { target, until = null, maxPosts = target, pinnedIds = new Set() }) {
+  if (posts.length >= maxPosts) return true;
+  if (posts.length < target) return false;
+  if (!until) return true;
+  return posts.some(post => !post.pinned && !pinnedIds.has(post.platform_id)
+    && post.posted_at instanceof Date && post.posted_at <= until);
+}
+
 export class TwitterScraper {
   /**
    * @param {import('playwright').Page} page         Playwright page instance
-   * @param {number}                    postsTarget  How many posts to collect
+   * @param {number}                    postsTarget  How many posts to collect at least
+   * @param {{ until?: Date|null, maxPosts?: number }} [options]
+   *   until: keep reading back to this moment (daily top-up of replies);
+   *   maxPosts: hard cap for one scrape (default postsTarget).
    */
-  constructor(page, postsTarget = SCRAPER.postsPerAccount) {
+  constructor(page, postsTarget = SCRAPER.postsPerAccount, { until = null, maxPosts = postsTarget } = {}) {
     this.page        = page;
     this.postsTarget = postsTarget;
+    this.until       = until;
+    this.maxPosts    = Math.max(maxPosts, postsTarget);
     /** Followers and following read during the last scrapeAccount(), or null. */
     this.profile     = null;
+    /** What the last scrapeAccount() read (see timelineReadReport), or null. */
+    this.readReport  = null;
   }
 
   /**
@@ -118,6 +164,8 @@ export class TwitterScraper {
    */
   async scrapeAccount(username) {
     this.profile = null;
+    this.readReport = null;
+    const readAt = new Date();
     const interceptor = new TwitterResponseInterceptor(this.page, username);
     interceptor.start();
 
@@ -155,7 +203,8 @@ export class TwitterScraper {
       );
       await interceptor.stop();
       this.profile = interceptor.getProfile();
-      return interceptor.getPosts().slice(0, this.postsTarget);
+      this.readReport = timelineReadReport([], { timeline: 'none', readAt });
+      return interceptor.getPosts().slice(0, this.maxPosts);
     }
 
     print(`Using ${timeline === 'replies' ? 'Posts + Replies' : 'Posts'} timeline.`, 'debug');
@@ -165,7 +214,7 @@ export class TwitterScraper {
     const collected = new Map();
     await this.#collectTimeline(username, collected, interceptor);
 
-    if (this.#mergedCount(collected, interceptor) < this.postsTarget) {
+    if (!this.#enough(collected, interceptor)) {
       const searchUrl = `${TWITTER.baseUrl}/search?` + new URLSearchParams({
         q:   `from:${username}`,
         src: 'typed_query',
@@ -177,6 +226,14 @@ export class TwitterScraper {
       }
     }
 
+    // Read before conversation discovery, which adds older replies out of time order.
+    this.readReport = timelineReadReport(mergePosts([...collected.values()], interceptor.getPosts()), {
+      timeline, readAt, pinnedIds: interceptor.pinnedIds,
+    });
+    if (timeline !== 'replies') {
+      print(`Replies of @${username} were not read in this run: the replies tab did not open.`, 'warning');
+    }
+
     if (this.#mergedCount(collected, interceptor) < this.postsTarget) {
       await this.#discoverConversations(collected, interceptor);
     }
@@ -185,7 +242,7 @@ export class TwitterScraper {
     const networkPosts = interceptor.getPosts();
     const posts = mergePosts([...collected.values()], networkPosts)
       .sort((a, b) => (b.posted_at?.getTime?.() ?? 0) - (a.posted_at?.getTime?.() ?? 0))
-      .slice(0, this.postsTarget);
+      .slice(0, this.maxPosts);
     const replyCount = posts.filter(post => post.is_reply).length;
     print(
       `Collected ${posts.length} post(s) from @${username} ` +
@@ -252,7 +309,7 @@ export class TwitterScraper {
     let previousCount = this.#mergedCount(collected, interceptor);
 
     while (
-      this.#mergedCount(collected, interceptor) < this.postsTarget &&
+      !this.#enough(collected, interceptor) &&
       scrollAttempts < SCRAPER.maxScrollAttempts
     ) {
       const articles = await this.page.$$(SEL.tweet);
@@ -270,7 +327,7 @@ export class TwitterScraper {
 
       await interceptor.drain();
       const currentCount = this.#mergedCount(collected, interceptor);
-      if (currentCount >= this.postsTarget) break;
+      if (this.#enough(collected, interceptor)) break;
 
       if (currentCount > previousCount) {
         previousCount = currentCount;
@@ -323,6 +380,12 @@ export class TwitterScraper {
 
   #mergedCount(collected, interceptor) {
     return mergePosts([...collected.values()], interceptor.getPosts()).length;
+  }
+
+  #enough(collected, interceptor) {
+    return enoughCollected(mergePosts([...collected.values()], interceptor.getPosts()), {
+      target: this.postsTarget, until: this.until, maxPosts: this.maxPosts, pinnedIds: interceptor.pinnedIds,
+    });
   }
 
   #printDiagnostics(interceptor) {
@@ -383,6 +446,7 @@ export class TwitterScraper {
     const retweetLabelEl = await article.$(SEL.retweetLabel);
     const retweetLabel   = retweetLabelEl ? await retweetLabelEl.innerText() : '';
     const is_repost      = retweetLabel.toLowerCase().includes('retweet');
+    const pinned         = /pinned|закріп/i.test(retweetLabel);
 
     const is_reply = href
       ? href.split('/status/').length > 2
@@ -403,6 +467,7 @@ export class TwitterScraper {
       media_urls,
       is_repost,
       is_reply,
+      ...(pinned ? { pinned } : {}),
       raw_url,
       scraped_at:  new Date(),
     };

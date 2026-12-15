@@ -53,8 +53,9 @@ export const displayName = 'Twitter / X';
  *
  * @param {import('playwright').Page} page
  * @param {number}                    [postsTarget]
+ * @param {{ until?: Date|null, maxPosts?: number }} [options]
  * @returns {TwitterScraper}
  */
-export function createScraper(page, postsTarget) {
-  return new TwitterScraper(page, postsTarget);
+export function createScraper(page, postsTarget, options) {
+  return new TwitterScraper(page, postsTarget, options);
 }

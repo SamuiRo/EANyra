@@ -684,6 +684,9 @@ The registered MCP API is designed to expose:
 - `telegram_messages_get` for channel messages, including forwards and replies;
 - `telegram_channel_stats`, `twitter_profile_stats` for daily audience numbers
   (Telegram subscribers and invite-link joins, X followers and following);
+- `twitter_reply_routine` for the X reply routine: replies under other
+  people's posts per local day (`REPORT_TIMEZONE`, default Europe/Kyiv), days
+  with at least one reply out of the last 28, unknown days marked as such;
 - `linkedin_profile_metrics_record`, `linkedin_profile_stats` for LinkedIn
   profile numbers entered by hand (search appearances, profile viewers, post
   impressions, followers, connections) with history;

@@ -152,6 +152,12 @@ export const TWITTER = {
 export const SCRAPER = {
   postsPerAccount:           envNumber('POSTS_PER_ACCOUNT', 20),
   initialPostsPerAccount:    envNumber('INITIAL_POSTS_PER_ACCOUNT', 200),
+  /**
+   * X daily top-up: read back to the previous read of the replies timeline
+   * (so a day with many replies is not cut at POSTS_PER_ACCOUNT), at most
+   * this many items per account and run.
+   */
+  maxPostsPerAccount:        envNumber('MAX_POSTS_PER_ACCOUNT', 200),
   scrollDelayMs:             envNumber('SCROLL_DELAY_MS', 2_500),
   minDelayBetweenAccountsMs: envNumber('MIN_DELAY_BETWEEN_ACCOUNTS_MS', 5 * 60 * 1_000),
   maxDelayBetweenAccountsMs: envNumber('MAX_DELAY_BETWEEN_ACCOUNTS_MS', 15 * 60 * 1_000),
@@ -165,6 +171,11 @@ export const SCRAPER = {
   /** Pause when switching to a different X login (no shared identity to protect). */
   minDelayBetweenSessionsMs: envNumber('MIN_DELAY_BETWEEN_SESSIONS_MS', 30 * 1_000),
   maxDelayBetweenSessionsMs: envNumber('MAX_DELAY_BETWEEN_SESSIONS_MS', 2 * 60 * 1_000),
+};
+
+/** Local calendar days for reports (the X reply routine counts days here). */
+export const REPORTS = {
+  timeZone: (process.env.REPORT_TIMEZONE ?? '').trim() || 'Europe/Kyiv',
 };
 
 export const EXPORT = {

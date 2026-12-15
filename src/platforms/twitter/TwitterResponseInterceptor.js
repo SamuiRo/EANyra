@@ -52,6 +52,8 @@ export class TwitterResponseInterceptor {
     this.page = page;
     this.username = username;
     this.posts = new Map();
+    /** Tweets seen as the profile's pinned tweet: old, out of time order. */
+    this.pinnedIds = new Set();
     this.pending = new Set();
     this.diagnostics = new Map();
     /** @type {{ followers: number, following: number|null, operation: string }|null} */
@@ -119,6 +121,7 @@ export class TwitterResponseInterceptor {
     diagnostic.responses++;
 
     for (const post of posts) {
+      if (post.pinned) this.pinnedIds.add(post.platform_id);
       this.posts.set(post.platform_id, post);
       diagnostic.postIds.add(post.platform_id);
     }

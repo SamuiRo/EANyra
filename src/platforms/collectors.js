@@ -15,7 +15,8 @@
  * repos:   { postRepo, signalRepo, stateRepo, linkedinImports, channelStats }
  */
 
-import { LINKEDIN, SCRAPER, TELEGRAM } from '../config/app.config.js';
+import { LINKEDIN, REPORTS, SCRAPER, TELEGRAM } from '../config/app.config.js';
+import { zonedDay, zonedDayStart, addDays } from '../shared/zonedDay.js';
 import { print } from '../shared/utils.js';
 import { PLATFORM_IDS } from './catalog.js';
 import { createScraper as createTwitterScraper } from './twitter/index.js';
@@ -29,16 +30,30 @@ export const COLLECTORS = Object.freeze({
       const isInitial = !account.last_scraped_at ||
         await repos.postRepo.oldestPostDate(account.id, 'twitter') === null;
       const target = isInitial ? SCRAPER.initialPostsPerAccount : SCRAPER.postsPerAccount;
-      print(`  → ${isInitial ? 'INITIAL harvest' : 'daily top-up'} (target: ${target} posts)`, 'system');
+      // A daily top-up reads back to the previous replies read, so no reply of a busy day is cut off.
+      const until = isInitial ? null : await twitterTopUpUntil(account, repos);
+      const maxPosts = isInitial ? target : Math.max(SCRAPER.maxPostsPerAccount, target);
+      print(`  → ${isInitial ? 'INITIAL harvest' : 'daily top-up'} (target: ${target} posts` +
+        `${until ? `, back to ${until.toISOString()}, at most ${maxPosts}` : ''})`, 'system');
 
       const browserSession = await runtime.twitterSession(session);
       const page = await browserSession.newPage();
       try {
-        const scraper = (runtime.createTwitterScraper ?? createTwitterScraper)(page, target);
+        const scraper = (runtime.createTwitterScraper ?? createTwitterScraper)(page, target, { until, maxPosts });
         const records = await scraper.scrapeAccount(account.username);
-        // Followers are a daily snapshot; missing them never costs the posts.
-        const warning = await saveTwitterFollowers({ account, profile: scraper.profile, repos });
-        return { records, ...(warning ? { warning } : {}) };
+        // Followers and the read report are bookkeeping; missing them never costs the posts.
+        const report = scraper.readReport;
+        const warnings = [
+          await saveTwitterFollowers({ account, profile: scraper.profile, repos }),
+          report && report.timeline !== 'replies'
+            ? 'Replies were not read: the replies tab did not open, so these days\' replies stay unknown.' : null,
+        ].filter(Boolean);
+        return {
+          records,
+          ...(warnings.length ? { warning: warnings.join(' ') } : {}),
+          // Only once the posts are saved may the read say «these days are known».
+          onSaved: () => saveTimelineRead({ account, report, repos }),
+        };
       } finally {
         await page.close();
       }
@@ -238,6 +253,29 @@ export async function collectChannelStats({ account, scraper, repos }) {
  * Store today's followers and following of an X profile.
  * @returns {Promise<string|null>} a warning when the numbers were not read
  */
+/**
+ * How far back a daily X top-up reads: an hour before the previous read of
+ * the replies timeline, or — with none yet — the reply routine's 28 local
+ * days; never further back than that.
+ */
+export async function twitterTopUpUntil(account, repos, now = new Date()) {
+  const floor = zonedDayStart(addDays(zonedDay(now, REPORTS.timeZone), -27), REPORTS.timeZone);
+  const last = await repos.timelineReads?.lastRepliesRead(account.id).catch(() => null);
+  if (!last) return floor;
+  const until = new Date(last.getTime() - 3_600_000);
+  return until > floor ? until : floor;
+}
+
+/** Which timeline this X collection read and what stretch of time it saw (after the posts are saved). */
+export async function saveTimelineRead({ account, report, repos }) {
+  if (!repos.timelineReads || !report) return;
+  try {
+    await repos.timelineReads.record(account.id, 'twitter', report);
+  } catch (error) {
+    print(`  -> timeline read not saved: ${error.message}`, 'warning');
+  }
+}
+
 export async function saveTwitterFollowers({ account, profile, repos }) {
   if (!repos.channelStats) return null;
   if (!profile) return 'Followers not read: X sent no profile counts for this account.';

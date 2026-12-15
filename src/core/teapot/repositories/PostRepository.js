@@ -45,6 +45,7 @@ export class PostRepository {
       views:            p.views      ?? null,
       is_repost:        p.is_repost  ?? false,
       is_reply:         p.is_reply   ?? false,
+      reply_to:         p.reply_to   ?? null,
       visibility:       p.visibility ?? null,
       scraped_at:       p.scraped_at ?? new Date(),
     }));
@@ -70,6 +71,16 @@ export class PostRepository {
         'scraped_at',
       ],
     });
+
+    // reply_to is filled in, never cleared: a later DOM-only read of the same
+    // reply (no screen name) must not erase what GraphQL told us.
+    for (const row of rows) {
+      if (!row.reply_to) continue;
+      await this.Post.update(
+        { reply_to: row.reply_to },
+        { where: { platform: row.platform, platform_id: row.platform_id, reply_to: null } },
+      );
+    }
 
     const after = await this.Post.count({ where: { account_id: accountId } });
     return after - before;
@@ -148,6 +159,7 @@ export class PostRepository {
  * @property {number|null} [views]
  * @property {boolean}     [is_repost]
  * @property {boolean}     [is_reply]
+ * @property {string|null} [reply_to]   X: screen name the reply answers
  * @property {string|null} [visibility]
  * @property {Date}        scraped_at
  */
