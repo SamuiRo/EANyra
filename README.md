@@ -556,6 +556,7 @@ when `eanyra` is not globally linked; both run the same CLI.
 | `npm run context:sync` | Sync YAML author context into SQLite |
 | `npm run nyra -- context show` | Print all context currently stored in SQLite |
 | `npm run nyra -- context show -k <key>` | Print one context key |
+| `npm run nyra -- drafts persona-fix [--apply] [--json]` | Give every draft the persona that owns its account now (drafts from before v5.0.0, or after an account moved); dry run unless `--apply` |
 | `npm run export` | Generate a Markdown content export |
 | `npm run export:dry` | Generate an export without marking records used |
 | `npm run login [-- --session <name>]` | Best-effort interactive Twitter/X login into one session |
@@ -595,6 +596,21 @@ npm run nyra -- export --platforms twitter,telegram
 
 Platform filters do not remove voice, active projects, or signals. Those are
 shared source material rather than platform-specific publishing records.
+
+**Drafts with an outdated persona.** Drafts written before personas owned
+accounts (before v5.0.0), or before an account moved to another persona, keep
+the old persona: `drafts_list` of that persona shows them and the agent learns
+its voice from them. `drafts persona-fix` lists them; with `--apply` it sets
+each one's persona to the account's current owner and changes nothing else
+(not the text, status or `updated_at`). Run `context sync` first if the persona
+files changed. Drafts without an account, and drafts of an account that belongs
+to no persona, are listed and left alone. It can be run again safely.
+
+```bash
+npm run nyra -- drafts persona-fix            # dry run: what would change
+npm run nyra -- backup
+npm run nyra -- drafts persona-fix --apply
+```
 
 ## Author Context
 

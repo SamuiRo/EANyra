@@ -754,6 +754,53 @@ export class ContentService {
   }
 
   /**
+   * Data fix for drafts written before personas owned accounts (before
+   * v5.0.0), or before an account moved to another persona: a draft for an
+   * account belongs to the persona that owns that account now.
+   *
+   * Without `apply` nothing is written: the result lists what would change.
+   * With it, each draft is updated only if its persona is still the one that
+   * was read (`persona IS ?`), so a second run, or a run racing an edit,
+   * changes nothing more. Only `persona` is written: the text, status,
+   * updated_at and revisions stay as they are.
+   *
+   * Drafts without an account (written for a persona) and drafts whose
+   * account belongs to no persona are left alone and listed as `unowned`.
+   *
+   * @returns {Promise<{ apply: boolean, checked: number, changes: object[], unowned: object[], changed: number }>}
+   */
+  async reassignDraftPersonas({ apply = false } = {}) {
+    const personas = await this.loadPersonas();
+    const owners = new Map();
+    for (const persona of personas) {
+      for (const ref of persona.accounts ?? []) owners.set(`${ref.platform}/${ref.username}`, persona.slug);
+    }
+    const drafts = await this.db.all(
+      'SELECT id, platform, account, persona, status, created_at FROM drafts WHERE account IS NOT NULL ORDER BY id');
+    const changes = [];
+    const unowned = [];
+    for (const draft of drafts) {
+      const owner = owners.get(`${draft.platform}/${draft.account}`);
+      const entry = { id: draft.id, platform: draft.platform, account: draft.account, status: draft.status, created_at: draft.created_at };
+      if (!owner) {
+        if (draft.persona) unowned.push({ ...entry, persona: draft.persona });
+        continue;
+      }
+      if (draft.persona !== owner) changes.push({ ...entry, from: draft.persona ?? null, to: owner });
+    }
+    let changed = 0;
+    if (apply) {
+      for (const change of changes) {
+        await this.db.run('UPDATE drafts SET persona = ? WHERE id = ? AND persona IS ?', [change.to, change.id, change.from]);
+        // Read back: both executors report the outcome the same way.
+        change.applied = (await this.db.get('SELECT persona FROM drafts WHERE id = ?', [change.id]))?.persona === change.to;
+        changed += change.applied ? 1 : 0;
+      }
+    }
+    return { apply, checked: drafts.length, changes, unowned, changed };
+  }
+
+  /**
    * Checks a raw Telegram post (telegram_post_prepare) before it is stored:
    * the channel must belong to `persona`, and the text must not be a draft
    * written for a different persona.

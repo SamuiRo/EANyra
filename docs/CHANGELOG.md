@@ -7,6 +7,22 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.13.0 — 2026-12-15
+
+Drafts written before personas owned accounts can be given the right persona.
+
+### Added
+
+- **`npm run nyra -- drafts persona-fix [--apply] [--json]`.** A draft for an
+  account gets the persona that owns that account now. Drafts from before
+  v5.0.0 (or from before an account moved to another persona) kept the old
+  one, so `drafts_list` of that persona showed them and the agent took their
+  style. Without `--apply` it only lists the changes (dry run). With it, only
+  `persona` is written, and only while it is still the value that was read;
+  text, status, `updated_at` and revisions stay. A second run finds nothing to
+  do. Drafts without an account and drafts of an account that belongs to no
+  persona are listed and left alone. Back up first (`npm run nyra -- backup`).
+
 ## 5.12.0 — 2026-12-15
 
 The draft card shows the files of its media plan: slide previews and the

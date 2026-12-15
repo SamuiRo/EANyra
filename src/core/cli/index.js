@@ -18,6 +18,7 @@
  *   eanyra sessions             → which login each account uses and its state
  *   eanyra serve [--schedule]   → local web UI on 127.0.0.1
  *   eanyra notify …             → problem alerts via Telegram bot / Discord webhook
+ *   eanyra drafts persona-fix   → drafts get the persona that owns their account (dry run; --apply)
  */
 
 import { Command }                    from 'commander';
@@ -28,6 +29,7 @@ import { registerVaultCommands }      from './vaultCommands.js';
 import { registerNotifyCommands }     from './notifyCommands.js';
 import { registerLinkedinCommands }   from './linkedinCommands.js';
 import { registerSourcesCommands }    from './sourcesCommands.js';
+import { registerDraftCommands }      from './draftCommands.js';
 import { Credentials }                from '../secrets/Credentials.js';
 import { registerModels }             from '../teapot/models/index.js';
 import { SchemaMigrator }             from '../teapot/SchemaMigrator.js';
@@ -246,6 +248,7 @@ function buildCLI(nyra) {
   registerNotifyCommands(program);
   registerLinkedinCommands(program, () => nyra.models);
   registerSourcesCommands(program);
+  registerDraftCommands(program);
 
   // Default: no command → daemon (backwards-compat)
   program.action(async () => {
