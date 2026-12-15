@@ -310,6 +310,14 @@ const migrations = [
       await addColumnIfMissing(queryInterface, 'drafts', 'test_value', { type: DataTypes.STRING(200), allowNull: true }, transaction);
     },
   },
+  {
+    name: '20261215_draft_document_file',
+    async up({ queryInterface, transaction }) {
+      // The finished document of a draft (the PDF of a LinkedIn carousel), a
+      // path or URL; EAVexa fills it when it renders the draft's slides.
+      await addColumnIfMissing(queryInterface, 'drafts', 'document_file', { type: DataTypes.TEXT, allowNull: true }, transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

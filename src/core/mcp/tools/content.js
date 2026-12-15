@@ -25,6 +25,10 @@ import {
  */
 
 /** The media plan of a draft, shared by draft_create and draft_update. */
+const DOCUMENT_FILE = {
+  type: 'string', maxLength: 1000,
+  description: 'The finished document of the draft, e.g. the LinkedIn carousel PDF: an http(s) URL or a file path. Empty string clears it.',
+};
 const MEDIA_PLAN = {
   type: 'array',
   description: 'Media plan, in order (first = first image or carousel slide). Replaces the whole list; [] clears it.',
@@ -129,6 +133,7 @@ export function buildContentTools({ publications, content = createContentService
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Source signals used for this post.' },
           notes: { type: 'string', maxLength: 4000, description: 'Rationale, alternatives or hashtags.' },
           media: MEDIA_PLAN,
+          document_file: DOCUMENT_FILE,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -158,7 +163,8 @@ export function buildContentTools({ publications, content = createContentService
         '(every text it had, oldest first: author "agent" = written through MCP, "author" = edited or published by ' +
         'the author, "unknown" = before revisions were kept) and reviews (the author\'s decisions in the web UI, oldest ' +
         'first: action discard / changes / approve, note, and the text they were about) and the media plan ' +
-        '(media: position, kind, description, status todo/ready, file; media_summary).',
+        '(media: position, kind, description, status todo/ready, file; media_summary) and document_file (the finished ' +
+        'document, e.g. the carousel PDF, or null).',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),
@@ -168,6 +174,7 @@ export function buildContentTools({ publications, content = createContentService
       description: 'Revise a draft\'s text, notes or source signals after feedback, or set status to approved, draft or discarded. ' +
         'Changing the text of a needs_changes draft sends it back to the author as draft. ' +
         'media replaces the whole media plan (to mark one item ready or attach its file, send the full list back). ' +
+        'document_file attaches the finished document (the carousel PDF that EAVexa rendered from the slides); an empty string clears it. ' +
         'Every text change is kept as a revision (draft_get). With status "discarded", pass reason when the author said ' +
         'why the draft does not work: context_get returns it as an anti-example of the persona\'s voice. Published drafts cannot change.',
       inputSchema: {
@@ -180,6 +187,7 @@ export function buildContentTools({ publications, content = createContentService
           signal_ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
           reason: { type: 'string', maxLength: 2000, description: 'Why the author rejected it (with status "discarded"), in their words.' },
           media: MEDIA_PLAN,
+          document_file: DOCUMENT_FILE,
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

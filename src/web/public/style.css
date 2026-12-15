@@ -226,3 +226,6 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
 .revisions summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .revision { background: var(--surface); border-radius: 6px; padding: 8px 12px; margin-top: 8px; }
 .warn { color: var(--warn); }
+
+.draft-document { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.draft-document .mono { overflow-wrap: anywhere; }

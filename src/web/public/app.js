@@ -1645,6 +1645,9 @@ function renderContentDraft(draft) {
       draft.review_feedback && h('p', { class: 'warn preserve' }, `Що виправити: ${draft.review_feedback}`),
       draft.discard_reason && h('p', { class: 'warn preserve' }, `Причина відхилення: ${draft.discard_reason}`),
       draft.media.length > 0 && mediaPlan(draft, { editable: open && !sending, save: media => update({ media }, 'Медіа-план збережено.') }),
+      draft.document_file && h('div', { class: 'draft-document' },
+        h('span', { class: 'muted' }, 'Документ (PDF)'),
+        safeLink(draft.document_file, documentName(draft.document_file)) ?? h('span', { class: 'mono' }, draft.document_file)),
       draft.status === 'published' && postAnalyticsSection(draft),
       draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
       draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
@@ -1658,6 +1661,12 @@ function renderContentDraft(draft) {
 
 const MEDIA_KIND = { image: 'картинка', screenshot: 'скрін', slide: 'слайд', video: 'відео' };
 const MEDIA_STATUS = { todo: 'треба зробити', ready: 'готово' };
+/** The last part of a path or URL, to name the link («carousel.pdf ↗»). */
+function documentName(file) {
+  const name = file.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).pop();
+  return `${name && name.length <= 60 ? name : 'відкрити'} ↗`;
+}
+
 /** A media item as draft_update takes it (no position, no empty file). */
 const mediaItem = ({ kind, description, status, file }) => ({ kind, description, status, ...(file ? { file } : {}) });
 

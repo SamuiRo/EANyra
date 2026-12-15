@@ -7,6 +7,21 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.11.0 — 2026-12-15
+
+A draft can carry its finished document: the PDF of a LinkedIn carousel.
+
+### Added
+
+- **`document_file` on drafts.** `draft_create` and `draft_update` take it (an
+  http(s) URL or a file path; an empty string clears it), `draft_get` and
+  `drafts_list` return it. EAVexa ≥ 2.3.0 (`eavexa draft <id>`) fills it with
+  the rendered PDF on its own, together with the slide previews, as soon as
+  `draft_update` declares the field — no change on the EAVexa side.
+- **Web UI.** The draft card shows «Документ (PDF)» as a link (a local path is
+  shown as text).
+- Migration `20261215_draft_document_file` (drafts get `document_file`).
+
 ## 5.10.0 — 2026-12-14
 
 Everything LinkedIn's Post analytics shows can be stored, as snapshots in time.

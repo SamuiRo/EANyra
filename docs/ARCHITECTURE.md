@@ -510,7 +510,10 @@ publication marks the draft's signals `used_for_content`. `discard_reason`
 holds why the author rejected a draft. `media` is the draft's media plan, a
 JSON list in order of `{ kind (image, screenshot, slide, video), description,
 status (todo, ready), file? }`, validated by `ContentService` (at most 20)
-and returned with `position` and `media_summary`.
+and returned with `position` and `media_summary`. `document_file` is the
+draft's finished document (the carousel PDF EAVexa renders from the slides):
+one http(s) URL or file path, other schemes refused, written with
+`draft_create` / `draft_update`.
 
 #### `draft_revisions`
 

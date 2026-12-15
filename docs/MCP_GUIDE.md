@@ -138,6 +138,18 @@ draft_create({"platform":"linkedin","account":"linkedin/example_brand","text":"�
 додати файл, передайте список повністю). На картці чернетки видно «Медіа ·
 1/3 готово · карусель»; там можна відмітити готовність і редагувати план.
 
+Готовий документ чернетки (PDF каруселі) лежить окремо від слайдів, у
+`document_file`: посилання http(s) або шлях до файлу. EAVexa (`eavexa draft
+<id>`) після рендеру сама записує туди PDF, а у слайди — їхні превʼю, одним
+`draft_update`; поле вона пише лише тоді, коли `draft_update` його оголошує.
+Порожній рядок прибирає документ. `draft_get` і `drafts_list` повертають
+`document_file`, на картці чернетки воно показане посиланням «Документ (PDF)».
+
+```text
+draft_update({"id":21,"media":[{"kind":"slide","description":"Обкладинка","status":"ready","file":"…/page-1.png"}],
+  "document_file":"http://127.0.0.1:8123/v1/jobs/r_example/result"})
+```
+
 Усі рецензії видно в `draft_get` → `reviews`, а прохання про правки —
 у `context_get` → `voice_samples.feedback`. Рецензувати може лише автор
 у вебінтерфейсі, агент — ні.

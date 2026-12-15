@@ -67,18 +67,19 @@ export class ContentService {
 
   // ── Drafts ────────────────────────────────────────────────────────────────
 
-  async createDraft({ platform, account, persona, text, signal_ids = [], notes = null, media = [], created_by = 'ai' }) {
+  async createDraft({ platform, account, persona, text, signal_ids = [], notes = null, media = [], document_file = null, created_by = 'ai' }) {
     const target = await this.#resolveTarget({ platform, account, persona });
     const body = assertText(text, target.platform);
     const plan = normalizeMedia(media);
+    const documentFile = normalizeDocumentFile(document_file);
     const signals = await this.#assertSignals(signal_ids);
     const ts = this.#ts();
     if (!['ai', 'user'].includes(created_by)) throw new Error('created_by must be ai or user.');
     const { lastID } = await this.db.run(
-      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, media, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, media, document_file, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`,
       [target.persona, target.platform, target.account, body, JSON.stringify(signals), notes,
-        plan.length ? JSON.stringify(plan) : null, created_by, ts, ts],
+        plan.length ? JSON.stringify(plan) : null, documentFile, created_by, ts, ts],
     );
     await this.#addRevision(lastID, body, created_by === 'user' ? 'author' : 'agent', 'created', ts);
     return this.getDraft(lastID);
@@ -133,7 +134,7 @@ export class ContentService {
    * `scope` tells who changes the text: the author's web UI (`{ author: true }`)
    * or an agent. Every text change is kept as a revision.
    */
-  async updateDraft(id, { text, notes, status, signal_ids, reason, media }, scope) {
+  async updateDraft(id, { text, notes, status, signal_ids, reason, media, document_file }, scope) {
     const draft = await this.getDraft(id);
     if (draft.status === 'published') throw new Error('A published draft cannot be changed.');
     if (status !== undefined && !['draft', 'approved', 'discarded'].includes(status)) {
@@ -159,6 +160,7 @@ export class ContentService {
       fields.push('media = ?');
       params.push(plan.length ? JSON.stringify(plan) : null);
     }
+    if (document_file !== undefined) { fields.push('document_file = ?'); params.push(normalizeDocumentFile(document_file)); }
     if (status !== undefined) { fields.push('status = ?'); params.push(status); }
     // The agent's revision of a draft the author sent back goes to review again.
     else if (changedText && !scope?.author && draft.status === 'needs_changes') fields.push("status = 'draft'");
@@ -1025,6 +1027,7 @@ function formatDraft(row) {
     signal_ids: parseJson(row.signal_ids, []),
     notes: row.notes,
     ...describeMedia(parseJson(row.media, [])),
+    document_file: row.document_file ?? null,
     ...(row.discard_reason ? { discard_reason: row.discard_reason } : {}),
     ...(row.status === 'needs_changes' && row.review_feedback ? { review_feedback: row.review_feedback } : {}),
     revision_count: Number(row.revision_count ?? 0),
@@ -1051,6 +1054,23 @@ function formatDraft(row) {
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+/**
+ * The draft's finished document (a carousel PDF): an http(s) URL or a file
+ * path, as EAVexa returns it. An empty string or null clears it.
+ */
+function normalizeDocumentFile(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new Error('document_file must be a path or URL.');
+  const file = value.trim();
+  if (!file) return null;
+  if (file.length > 1000) throw new Error('document_file is longer than 1000 characters.');
+  if ([...file].some(char => char.charCodeAt(0) < 32)) throw new Error('document_file must be a single line.');
+  // Any scheme (javascript:, data:, ftp://) except http(s) and file; «C:\…» is a drive, not a scheme.
+  const scheme = file.match(/^([a-z][a-z0-9+.-]+):/i)?.[1]?.toLowerCase();
+  if (scheme && !['http', 'https', 'file'].includes(scheme)) throw new Error('document_file must be an http(s) URL or a file path.');
+  return file;
 }
 
 /**
