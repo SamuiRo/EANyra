@@ -14,7 +14,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 
-import { PLATFORM_CATALOG } from '../../platforms/catalog.js';
+import { PLATFORM_CATALOG, DRAFT_PLATFORMS, textLimit } from '../../platforms/catalog.js';
 import { mergePersonaContext, isIsolated } from '../../config/personaConfig.js';
 import { normalizeAccount } from '../../config/accountConfig.js';
 import { parseJson } from './sql.js';
@@ -40,9 +40,6 @@ export const REVIEW_ACTIONS = ['discard', 'changes', 'approve'];
 export const REVISION_AUTHORS = ['agent', 'author', 'unknown'];
 const SAMPLE_TEXT = 1500;
 const MAX_REASON = 2000;
-/** Soft limits shown as warnings; Telegram's is enforced by its API. */
-const LENGTH_LIMITS = { twitter: 280, linkedin: 3000, telegram: 4096 };
-const HARD_LIMITS = { telegram: 4096, threads: 500 };
 const COUNTS = ['likes', 'reposts', 'replies', 'views'];
 const MAX_TEXT = 20_000;
 const DAY = 864e5;
@@ -67,19 +64,26 @@ export class ContentService {
 
   // ── Drafts ────────────────────────────────────────────────────────────────
 
-  async createDraft({ platform, account, persona, text, signal_ids = [], notes = null, media = [], document_file = null, created_by = 'ai' }) {
-    const target = await this.#resolveTarget({ platform, account, persona });
+  /**
+   * `version_of` makes the draft a version of another one: the same idea for
+   * another platform or account of the same persona. The persona comes from
+   * that draft; the account may be omitted when the persona has one account
+   * on the platform; signal_ids default to that draft's.
+   */
+  async createDraft({ platform, account, persona, text, signal_ids, notes = null, media = [], document_file = null, created_by = 'ai', version_of = null }) {
+    const version = version_of === null || version_of === undefined ? null : await this.#versionTarget(version_of, { platform, account, persona });
+    const target = version ?? await this.#resolveTarget({ platform, account, persona });
     const body = assertText(text, target.platform);
     const plan = normalizeMedia(media);
     const documentFile = normalizeDocumentFile(document_file);
-    const signals = await this.#assertSignals(signal_ids);
+    const signals = await this.#assertSignals(signal_ids ?? version?.signal_ids ?? []);
     const ts = this.#ts();
     if (!['ai', 'user'].includes(created_by)) throw new Error('created_by must be ai or user.');
     const { lastID } = await this.db.run(
-      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, media, document_file, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO drafts (persona, platform, account, text, status, signal_ids, notes, media, document_file, created_by, parent_id, idea_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [target.persona, target.platform, target.account, body, JSON.stringify(signals), notes,
-        plan.length ? JSON.stringify(plan) : null, documentFile, created_by, ts, ts],
+        plan.length ? JSON.stringify(plan) : null, documentFile, created_by, version?.parent_id ?? null, version?.idea_id ?? null, ts, ts],
     );
     await this.#addRevision(lastID, body, created_by === 'user' ? 'author' : 'agent', 'created', ts);
     return this.getDraft(lastID);
@@ -90,6 +94,8 @@ export class ContentService {
     const row = await this.db.get(`${DRAFT_SELECT} WHERE d.id = ?`, [assertId(id)]);
     if (!row) throw Object.assign(new Error(`Unknown draft ${id}.`), { status: 404 });
     const draft = formatDraft(row);
+    await this.#attachVersions([draft]);
+    draft.version_targets = await this.#versionTargets(draft);
     draft.revisions = await this.db.all(
       'SELECT id, author, kind, text, created_at FROM draft_revisions WHERE draft_id = ? ORDER BY id', [draft.id]);
     draft.reviews = await this.db.all(
@@ -127,7 +133,9 @@ export class ContentService {
        LIMIT ?`,
       [...params, Math.min(Math.max(limit, 1), 200)],
     );
-    return rows.map(formatDraft);
+    const drafts = rows.map(formatDraft);
+    await this.#attachVersions(drafts);
+    return drafts;
   }
 
   /**
@@ -544,6 +552,7 @@ export class ContentService {
       };
     });
     const unmatchedWithoutAnalytics = unmatched.filter(entry => !latestAnalytics.has(entry.id));
+    const ideas = compareIdeas(drafts.map(formatDraft), measured, analytics);
 
     const signalStats = new Map();
     for (const draft of measured) {
@@ -593,13 +602,17 @@ export class ContentService {
       analytics_by_test: Object.fromEntries([...new Set(analytics.map(entry => entry.test?.variable).filter(Boolean))].map(variable => [
         variable, compareBy(analytics.filter(entry => entry.test?.variable === variable), entry => entry.test.value),
       ])),
+      ideas,
       not_yet_collected: unmatchedWithoutAnalytics,
       how_to_read: 'vs_median = draft score / median score of the same account\'s posts in the window ' +
         '(1.0 = typical, 2.0 = twice as engaging). not_yet_collected drafts have no collected post and no entered ' +
         'analytics yet: run scraper_run for those accounts, or for LinkedIn ask the author for the Post analytics ' +
         'numbers and save them with post_analytics_record. analytics holds the latest hand-entered snapshot per ' +
         'draft (post_analytics_get has every snapshot); compare posts only at a similar age_hours. ' +
-        'analytics_by_test groups posts by what they tested (test.variable → test.value).',
+        'analytics_by_test groups posts by what they tested (test.variable → test.value). ' +
+        'ideas compares one idea published on several platforms/accounts (draft versions): numbers of different ' +
+        'platforms are not comparable as such, so compare vs_median (each against its own account); best is the ' +
+        'version with the highest vs_median.',
     };
   }
 
@@ -727,6 +740,117 @@ export class ContentService {
   }
 
   // ── Private ───────────────────────────────────────────────────────────────
+
+  /**
+   * Where a version of `parentId` goes. Any draft platform works as long as
+   * the draft's persona has an account there (the platform catalog and the
+   * persona's accounts decide, nothing else). One open version per idea and
+   * platform/account: a second one is refused with the id of the first.
+   */
+  async #versionTarget(parentId, { platform, account, persona }) {
+    const parent = await this.db.get('SELECT id, persona, platform, account, status, signal_ids, idea_id FROM drafts WHERE id = ?', [assertId(parentId)]);
+    if (!parent) throw Object.assign(new Error(`Unknown draft ${parentId}.`), { status: 404 });
+    if (parent.status === 'discarded') throw new Error(`Draft ${parent.id} was discarded; a version of a rejected idea is not made.`);
+    if (!parent.persona) {
+      throw new Error(`Draft ${parent.id} belongs to no persona, so there is no other account of the same persona for a version. ` +
+        'Write a separate draft with draft_create instead.');
+    }
+    if (persona && persona !== parent.persona) {
+      throw new Error(`A version belongs to the persona of draft ${parent.id} ("${parent.persona}"), not "${persona}". Omit persona.`);
+    }
+    if (!DRAFT_PLATFORMS.includes(platform)) throw new Error(`Drafts are for publishing platforms: ${DRAFT_PLATFORMS.join(', ')}.`);
+    const accounts = await this.#personaAccounts(parent.persona);
+    const onPlatform = accounts.filter(entry => entry.platform === platform).map(entry => entry.account);
+    const elsewhere = [...new Set(accounts.filter(entry => entry.platform !== parent.platform || entry.account !== parent.account).map(entry => entry.platform))];
+    let username;
+    if (account) {
+      username = normalizeAccount(String(account).replace(new RegExp(`^${platform}/`), ''), platform);
+      if (!onPlatform.includes(username)) {
+        throw new Error(`${platform}/${username} is not an account of persona "${parent.persona}". ` +
+          (onPlatform.length ? `Its ${platform} accounts: ${onPlatform.join(', ')}.` : `It has no ${platform} account.`));
+      }
+    } else if (onPlatform.length === 1) {
+      [username] = onPlatform;
+    } else if (!onPlatform.length) {
+      throw new Error(`Persona "${parent.persona}" has no ${platform} account. ` +
+        (elsewhere.length ? `A version of draft ${parent.id} can go to: ${elsewhere.join(', ')}.` : 'It has no other account for a version.'));
+    } else {
+      throw new Error(`Persona "${parent.persona}" has several ${platform} accounts (${onPlatform.join(', ')}): pass account.`);
+    }
+    if (platform === parent.platform && username === parent.account) {
+      throw new Error(`Draft ${parent.id} is already for ${platform}/${username}: a version goes to another platform or account. ` +
+        'Revise the draft itself with draft_update.');
+    }
+    const ideaId = parent.idea_id ?? parent.id;
+    const existing = await this.db.get(
+      `SELECT id, status FROM drafts WHERE COALESCE(idea_id, id) = ? AND platform = ? AND account IS ? AND status != 'discarded' ORDER BY id LIMIT 1`,
+      [ideaId, platform, username]);
+    if (existing) {
+      throw new Error(`This idea already has a ${platform}/${username} version: draft ${existing.id} (${existing.status}). ` +
+        'Revise it with draft_update instead of making another one.');
+    }
+    const target = await this.#resolveTarget({ platform, account: username, persona: parent.persona });
+    return { ...target, parent_id: parent.id, idea_id: ideaId, signal_ids: parseJson(parent.signal_ids, []) };
+  }
+
+  /** A persona's configured, not archived accounts on draft platforms. */
+  async #personaAccounts(slug) {
+    const persona = (await this.loadPersonas()).find(entry => entry.slug === slug);
+    if (!persona) return [];
+    const configured = (await this.loadAccounts()).filter(entry => entry.archive !== true);
+    return persona.accounts
+      .filter(ref => DRAFT_PLATFORMS.includes(ref.platform)
+        && configured.some(entry => entry.platform === ref.platform && entry.username === ref.username))
+      .map(ref => ({ platform: ref.platform, account: ref.username, persona }));
+  }
+
+  /**
+   * The other accounts of the draft's persona a version can go to, with the
+   * persona's rules for that platform (platforms.<platform>) and the
+   * catalog's text limit, and the draft already made for it, if any.
+   */
+  async #versionTargets(draft) {
+    if (!draft.persona || draft.status === 'discarded') return [];
+    const accounts = await this.#personaAccounts(draft.persona);
+    return accounts
+      .filter(entry => entry.platform !== draft.platform || entry.account !== draft.account)
+      .map(entry => {
+        const made = draft.versions.find(v => v.platform === entry.platform && v.account === entry.account && v.status !== 'discarded');
+        return {
+          platform: entry.platform, account: entry.account,
+          platform_name: PLATFORM_CATALOG[entry.platform].displayName,
+          text_limit: textLimit(entry.platform),
+          rules: entry.persona.platforms?.[entry.platform] ?? null,
+          version: made ? { id: made.id, status: made.status } : null,
+        };
+      });
+  }
+
+  /**
+   * Every draft gets `versions`: the other drafts of the same idea (oldest
+   * first) with their platform, account and status; [] when it has none.
+   */
+  async #attachVersions(drafts) {
+    for (const draft of drafts) draft.versions = [];
+    const ideas = [...new Set(drafts.map(draft => draft.idea_id))];
+    if (!ideas.length) return;
+    const rows = await this.db.all(
+      `SELECT id, platform, account, status, parent_id, idea_id, published_url, published_at FROM drafts
+       WHERE COALESCE(idea_id, id) IN (${ideas.map(() => '?').join(', ')}) ORDER BY id`, ideas);
+    const byIdea = new Map();
+    for (const row of rows) {
+      const key = row.idea_id ?? row.id;
+      if (!byIdea.has(key)) byIdea.set(key, []);
+      byIdea.get(key).push(row);
+    }
+    for (const draft of drafts) {
+      draft.versions = (byIdea.get(draft.idea_id) ?? []).filter(row => row.id !== draft.id).map(row => ({
+        id: row.id, platform: row.platform, account: row.account, status: row.status,
+        original: row.idea_id === null, parent: row.id === draft.parent_id,
+        published_url: row.published_url ?? null, published_at: row.published_at ?? null,
+      }));
+    }
+  }
 
   async #resolveTarget({ platform, account, persona }) {
     if (!PLATFORM_CATALOG[platform] || PLATFORM_CATALOG[platform].output !== 'posts') {
@@ -994,6 +1118,53 @@ function describeSnapshot(row, publishedAt) {
   };
 }
 
+/**
+ * One idea published as several versions (draft_create version_of): each
+ * published version in the window with its numbers next to the others.
+ * Raw numbers differ by platform, so `best` goes by vs_median (the post
+ * against its own account's median).
+ */
+function compareIdeas(drafts, measured, analytics) {
+  const scored = new Map(measured.map(draft => [draft.id, draft]));
+  const entered = new Map(analytics.map(entry => [entry.id, entry]));
+  const groups = new Map();
+  for (const draft of drafts) {
+    if (!groups.has(draft.idea_id)) groups.set(draft.idea_id, []);
+    groups.get(draft.idea_id).push(draft);
+  }
+  const ideas = [];
+  for (const [ideaId, list] of groups) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.id - b.id);
+    const versions = list.map(draft => {
+      const post = scored.get(draft.id);
+      const snapshot = entered.get(draft.id);
+      return {
+        id: draft.id, platform: draft.platform, account: draft.account, original: draft.id === ideaId,
+        published_at: draft.published_at, url: post?.post.raw_url ?? draft.published_url ?? null,
+        ...(post ? {
+          likes: post.post.likes, reposts: post.post.reposts, replies: post.post.replies, views: post.post.views,
+          score: post.score, account_median: post.account_median, vs_median: post.vs_median,
+        } : { vs_median: null }),
+        ...(snapshot ? {
+          analytics: { impressions: snapshot.impressions, engagement: snapshot.engagement, engagement_rate: snapshot.engagement_rate, age_hours: snapshot.age_hours },
+        } : {}),
+        ...(!post && !snapshot ? { measured: false } : {}),
+      };
+    });
+    const ranked = versions.filter(entry => entry.vs_median !== null).sort((a, b) => b.vs_median - a.vs_median);
+    const first = list[0];
+    ideas.push({
+      idea_id: ideaId,
+      text: first.text.length > 160 ? `${first.text.slice(0, 160)}…` : first.text,
+      platforms: [...new Set(versions.map(entry => entry.platform))],
+      best: ranked.length >= 2 ? ranked[0].id : null,
+      versions,
+    });
+  }
+  return ideas.sort((a, b) => b.idea_id - a.idea_id);
+}
+
 /** Weekday and hour of publishing in this machine's local time (the author's). */
 function publishedLocal(publishedAt) {
   if (!publishedAt) return { published_weekday: null, published_hour: null };
@@ -1060,16 +1231,20 @@ function median(values) {
 const round = value => Math.round(value * 100) / 100;
 
 function formatDraft(row) {
-  const limit = LENGTH_LIMITS[row.platform];
+  const limit = textLimit(row.platform);
   const length = [...row.text].length;
   return {
     id: row.id,
     persona: row.persona,
     platform: row.platform,
     account: row.account,
+    // One idea across platforms: idea_id is the id of its first draft.
+    idea_id: row.idea_id ?? row.id,
+    parent_id: row.parent_id ?? null,
     text: row.text,
     length,
-    ...(limit && length > limit ? { warning: `Longer than ${limit} characters, the usual ${row.platform} limit.` } : {}),
+    text_limit: limit,
+    ...(limit && length > limit.limit ? { warning: `Longer than ${limit.limit} characters, the usual ${row.platform} limit.` } : {}),
     status: row.status,
     signal_ids: parseJson(row.signal_ids, []),
     notes: row.notes,
@@ -1157,7 +1332,8 @@ function describeMedia(plan) {
 
 function assertText(text, platform) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('text cannot be empty.');
-  const max = HARD_LIMITS[platform] ?? MAX_TEXT;
+  const limit = textLimit(platform);
+  const max = limit?.hard ? limit.limit : MAX_TEXT;
   if (text.length > max) throw new Error(`text is longer than ${max} characters allowed for ${platform}.`);
   return text;
 }

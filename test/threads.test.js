@@ -21,6 +21,7 @@ test('Threads is a manual platform: accounts with dots, drafts, no collector num
   assert.deepEqual(PLATFORM_CATALOG.threads, {
     id: 'threads', displayName: 'Threads', output: 'posts', session: null,
     collection: PLATFORM_CATALOG.threads.collection, publishing: 'manual', metrics: 'manual',
+    text: { limit: 500, hard: true },
   });
   assert.deepEqual(MANUAL_METRICS_PLATFORMS, ['threads']);
   assert.deepEqual(parseAccountRef('threads/@Example.Handle'), { platform: 'threads', username: 'example.handle' });

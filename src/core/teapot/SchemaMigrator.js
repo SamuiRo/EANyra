@@ -343,6 +343,17 @@ const migrations = [
       await addIndexIfMissing(queryInterface, 'timeline_reads', 'timeline_reads_account_read', ['account_id', 'read_at'], transaction);
     },
   },
+  {
+    name: '20261216_draft_versions',
+    async up({ queryInterface, transaction }) {
+      // One idea, one draft per platform/account: a version points at the
+      // draft it was made from (parent_id) and at the idea's first draft
+      // (idea_id). The first draft of an idea has both NULL.
+      await addColumnIfMissing(queryInterface, 'drafts', 'parent_id', { type: DataTypes.INTEGER, allowNull: true }, transaction);
+      await addColumnIfMissing(queryInterface, 'drafts', 'idea_id', { type: DataTypes.INTEGER, allowNull: true }, transaction);
+      await addIndexIfMissing(queryInterface, 'drafts', 'drafts_idea', ['idea_id'], transaction);
+    },
+  },
 ];
 
 export class SchemaMigrator {

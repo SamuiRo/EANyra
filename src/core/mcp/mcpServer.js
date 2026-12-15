@@ -41,6 +41,8 @@ export const INSTRUCTIONS = [
   'A post about a project: use that project from the persona context (description, content_angles,',
   'posting_rules). When several platforms are wanted, write one version per persona platform following',
   'platforms.<platform> (length, language, style, formats, avoid); never paste one text everywhere.',
+  'The first is a plain draft; every other is draft_create with version_of = that draft id, so the versions stay',
+  'linked (draft_get version_targets: where they can go; content_performance_get ideas: where it worked better).',
   'Save every finished post with draft_create (exact account, signal_ids of the material used, and media: the',
   'ordered images or carousel slides it needs, each with what it shows) so the author',
   'can review it in the web UI; revise with draft_update. Drafts with status needs_changes (drafts_list,',

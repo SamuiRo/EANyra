@@ -188,6 +188,8 @@ export async function startWebServer({ host = WEB.host, port = WEB.port, schedul
     'POST /api/drafts': async ({ body }) => content.createDraft({
       platform: body.platform, account: body.account || undefined, persona: body.persona || undefined,
       text: body.text, notes: body.notes || null, created_by: 'user',
+      // A version of another draft («Версія для…» on its card).
+      ...(body.version_of ? { version_of: Number(body.version_of) } : {}),
     }),
     // Alerts: what is configured and what is wrong right now (sends nothing).
     'GET /api/notify': async () => {

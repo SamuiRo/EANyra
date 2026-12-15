@@ -93,7 +93,8 @@ export function buildContentTools({ publications, content = createContentService
         '(likes, reposts, replies, views) relative to the same account\'s median post (vs_median), which ' +
         'signal types led to stronger posts, and AI-written vs. author-written drafts. Use it before writing ' +
         'to repeat what worked, and in performance reviews. Published drafts appear here after the next ' +
-        'collection of their account.',
+        'collection of their account. ideas compares one idea published on several platforms (draft versions) ' +
+        'by vs_median, so you can see where the same post works better.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -136,10 +137,17 @@ export function buildContentTools({ publications, content = createContentService
         'author manually; Telegram drafts can be published with draft_prepare_telegram + telegram_post_publish ' +
         'after approval. Write one draft per platform version. Refer to a draft as #<id> when talking to ' +
         'the author: the web UI shows that number on every draft and opens it at #drafts/<id>. Plan the visuals ' +
-        'in media (ordered images, screenshots or carousel slides, each with what it shows), not in notes.',
+        'in media (ordered images, screenshots or carousel slides, each with what it shows), not in notes. ' +
+        'Version of another draft (the same idea for another platform or account of its persona, e.g. a Threads ' +
+        'version of an X post): pass version_of with that draft id and the target platform; the persona comes from ' +
+        'that draft, account may be omitted when the persona has one account on the platform, and signal_ids default ' +
+        'to that draft\'s. draft_get → version_targets lists where versions can go, with the persona\'s rules for ' +
+        'each platform (platforms.<platform>) and the text limit: adapt the text to them, never paste it unchanged. ' +
+        'One open version per idea and account.',
       inputSchema: {
         type: 'object', required: ['platform', 'text'],
         properties: {
+          version_of: { type: 'integer', minimum: 1, description: 'Draft id this one is a version of (same idea, another platform or account).' },
           platform: { type: 'string', enum: PUBLISHING_PLATFORMS },
           account: { type: 'string', minLength: 1, description: 'Configured target account.' },
           persona: { type: 'string', minLength: 1, description: 'Persona slug when no single account is chosen yet.' },
@@ -157,7 +165,8 @@ export function buildContentTools({ publications, content = createContentService
       name: 'drafts_list',
       description: 'List drafts, newest and approved first. Filter by status (draft, needs_changes, approved, published, discarded), persona, platform or account. ' +
         'Check this before writing so you do not duplicate a waiting draft. needs_changes: the author sent the draft back; ' +
-        'review_feedback says what to fix: revise it with draft_update first.',
+        'review_feedback says what to fix: revise it with draft_update first. versions lists the other platform ' +
+        'versions of the same idea with their status.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -178,7 +187,10 @@ export function buildContentTools({ publications, content = createContentService
         'the author, "unknown" = before revisions were kept) and reviews (the author\'s decisions in the web UI, oldest ' +
         'first: action discard / changes / approve, note, and the text they were about) and the media plan ' +
         '(media: position, kind, description, status todo/ready, file; media_summary) and document_file (the finished ' +
-        'document, e.g. the carousel PDF, or null).',
+        'document, e.g. the carousel PDF, or null). versions: the other drafts of the same idea (platform, account, ' +
+        'status; original = the first draft of the idea, parent = the one this was made from); idea_id groups them. ' +
+        'version_targets: the other accounts of the persona a version can go to, with the persona\'s rules for that ' +
+        'platform, text_limit and the version already made (or null): make one with draft_create version_of.',
       inputSchema: { type: 'object', required: ['id'], properties: { id } },
       annotations: { readOnlyHint: true, openWorldHint: false },
       handler: ({ id: draftId }) => content.getDraft(draftId),

@@ -364,7 +364,7 @@ content_plan_get ─► context_get(persona) ─► signals_get ─► posts_get
 |---|---|
 | `content_plan_get` | Which accounts are overdue/due vs. `platforms.<platform>.posting_frequency` (e.g. `"3 posts per week"`, `"daily"`, `"щодня"`), with waiting drafts and unused signals |
 | `signal_add` | Save an idea, link or note as material, optionally for one persona |
-| `draft_create` / `draft_update` / `drafts_list` / `draft_get` | Drafts per platform and account; persona derived from the account; source `signal_ids`; every text kept as a revision; `reason` for a rejected draft |
+| `draft_create` / `draft_update` / `drafts_list` / `draft_get` | Drafts per platform and account; persona derived from the account; source `signal_ids`; every text kept as a revision; `reason` for a rejected draft; `version_of` makes a linked version of another draft for any other account of its persona (`versions`, `version_targets`) |
 | `draft_prepare_telegram` | Turn a Telegram draft into an outbox request; publishing still needs `telegram_post_publish` and approval |
 | `draft_mark_published` | Record a post the author published themselves; marks its signals used |
 | `draft_make_carousel` | Render the draft's slides with EAVexa (`EAVEXA_URL`) into `MEDIA_DIR`; attaches the slide previews and the PDF (`document_file`) |

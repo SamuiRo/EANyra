@@ -1486,9 +1486,93 @@ function composeUrl(platform, text) {
   return null;
 }
 
-function lengthCounter(platform, length) {
-  const limit = LIMIT[platform];
+/** Length against the platform limit; drafts and version targets carry it from the platform catalog. */
+function lengthCounter(platform, length, textLimit) {
+  const limit = textLimit?.limit ?? LIMIT[platform];
   return h('span', { class: `counter muted ${limit && length > limit ? 'over' : ''}` }, limit ? `${length} / ${limit}` : `${length}`);
+}
+
+/** The other drafts of the same idea, each with where it goes and where it stands. */
+function draftVersions(draft) {
+  return h('div', { class: 'post-meta draft-versions' },
+    h('span', { class: 'muted' }, draft.parent_id ? 'Версія ідеї. Інші:' : 'Ця ідея ще на:'),
+    ...draft.versions.map(version => h('span', { class: 'draft-version' },
+      numberLink('drafts', version.id),
+      h('span', {}, `${PLATFORM_LABEL[version.platform] ?? version.platform}${version.account ? ` @${version.account}` : ''}`),
+      badge(DRAFT[version.status] ?? version.status, DRAFT_KIND[version.status]),
+      version.original && h('span', { class: 'muted' }, 'оригінал'))));
+}
+
+/** The persona's rules for a platform (platforms.<platform>), as short lines. */
+function platformRules(rules) {
+  if (!rules || typeof rules !== 'object') return null;
+  const lines = Object.entries(rules)
+    .filter(([, value]) => value !== null && value !== '' && !(Array.isArray(value) && !value.length))
+    .map(([key, value]) => h('li', {}, h('span', { class: 'muted' }, `${key}: `),
+      Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? JSON.stringify(value) : String(value)));
+  return lines.length ? h('ul', { class: 'rules-list' }, lines) : null;
+}
+
+/**
+ * «Версія для…»: the same idea for another account of the persona. The text
+ * starts as a copy of this draft; the author adapts it to the target's rules.
+ */
+async function versionForm(draft, anchor) {
+  let full;
+  try {
+    full = await tool('draft_get', { id: draft.id });
+  } catch (error) {
+    toast(error.message, 7000);
+    return;
+  }
+  const free = full.version_targets.filter(target => !target.version);
+  if (!free.length) {
+    toast(full.version_targets.length
+      ? 'Версії для всіх акаунтів персони вже є.'
+      : 'У персони немає інших акаунтів, куди можна зробити версію.', 6000);
+    return;
+  }
+  const key = target => `${target.platform}/${target.account}`;
+  const select = h('select', {}, free.map(target => h('option', { value: key(target) },
+    `${PLATFORM_LABEL[target.platform] ?? target.platform_name} · @${target.account}`)));
+  const area = h('textarea', {}, draft.text);
+  const counter = h('span', {});
+  const rules = h('div', {});
+  const current = () => free.find(target => key(target) === select.value);
+  const refresh = () => {
+    const target = current();
+    counter.replaceChildren(lengthCounter(target.platform, [...area.value].length, target.text_limit));
+    const list = platformRules(target.rules);
+    rules.replaceChildren(...(list
+      ? [h('span', { class: 'muted' }, `Правила персони для ${PLATFORM_LABEL[target.platform] ?? target.platform_name}:`), list]
+      : [h('span', { class: 'muted' }, 'Для цієї платформи в персоні правил немає.')]));
+  };
+  area.addEventListener('input', refresh);
+  select.addEventListener('change', refresh);
+  refresh();
+  const submit = async () => {
+    const target = current();
+    try {
+      const created = await api('/api/drafts', { method: 'POST', body: {
+        version_of: draft.id, platform: target.platform, account: target.account, text: area.value,
+      } });
+      toast(`Версію #${created.id} збережено.`);
+      VIEWS.content.reload?.();
+    } catch (error) {
+      toast(error.message, 7000);
+    }
+  };
+  const panel = h('div', { class: 'review stack version-form' },
+    h('strong', {}, 'Версія для іншої платформи'),
+    h('p', { class: 'muted' }, 'Та сама ідея для іншого акаунта персони. Текст скопійовано з цієї чернетки: перепишіть його під платформу.'),
+    h('label', { class: 'field' }, h('span', { class: 'muted' }, 'Куди'), select),
+    rules,
+    area,
+    h('div', { class: 'row between' }, counter, h('div', { class: 'row' },
+      h('button', { class: 'ghost', onclick: () => panel.remove() }, 'Скасувати'),
+      h('button', { class: 'primary', onclick: submit }, 'Зберегти версію'))));
+  anchor.before(panel);
+  area.focus();
 }
 
 function newDraftForm(personas) {
@@ -1545,7 +1629,7 @@ function renderContentDraft(draft) {
   const edit = () => {
     const area = h('textarea', {}, draft.text);
     const counter = h('span', {});
-    const refresh = () => counter.replaceChildren(lengthCounter(draft.platform, [...area.value].length));
+    const refresh = () => counter.replaceChildren(lengthCounter(draft.platform, [...area.value].length, draft.text_limit));
     area.addEventListener('input', refresh);
     refresh();
     textView.replaceWith(h('div', { class: 'stack' }, area, h('div', { class: 'row between' }, counter, h('div', { class: 'row' },
@@ -1560,7 +1644,7 @@ function renderContentDraft(draft) {
     const note = h('textarea', { class: 'review-note', placeholder: spec.placeholder ?? 'Коментар (необовʼязково)' });
     const area = action === 'approve' ? h('textarea', {}, draft.text) : null;
     const counter = h('span', {});
-    const refresh = () => counter.replaceChildren(area ? lengthCounter(draft.platform, [...area.value].length) : '');
+    const refresh = () => counter.replaceChildren(area ? lengthCounter(draft.platform, [...area.value].length, draft.text_limit) : '');
     area?.addEventListener('input', refresh);
     refresh();
     const submit = async () => {
@@ -1604,6 +1688,13 @@ function renderContentDraft(draft) {
   if (open && draft.platform === 'telegram' && !sending) {
     actions.push(h('button', { class: 'small danger', onclick: () => publishTelegramDraft(draft) }, 'Опублікувати в Telegram…'));
   }
+  // A version for another account of the persona: open and published drafts alike (repurposing a published post).
+  if (draft.persona && draft.status !== 'discarded' && !sending) {
+    actions.push(h('button', { class: 'small', onclick: event => {
+      const bar = event.currentTarget.closest('.draft-actions');
+      if (!bar.previousElementSibling?.classList.contains('version-form')) versionForm(draft, bar);
+    } }, 'Версія для…'));
+  }
   if (open && !sending) actions.push(h('button', { class: 'small ghost', onclick: () => review('discard') }, REVIEW.discard.label));
   // An empty media plan is only an action, not a section on every card.
   if (!draft.media.length && open && !sending) {
@@ -1632,11 +1723,12 @@ function renderContentDraft(draft) {
       draft.persona && h('span', {}, `персона ${draft.persona}`),
       h('span', {}, draft.created_by === 'user' ? 'вручну' : 'від ШІ'),
       h('span', {}, when(draft.updated_at)),
-      lengthCounter(draft.platform, draft.length),
+      lengthCounter(draft.platform, draft.length, draft.text_limit),
       draft.signal_ids.length ? h('span', {}, `на основі ${draft.signal_ids.length} сигн.`) : null,
       draft.published_url && safeLink(draft.published_url, 'відкрити пост'),
     ),
     h('div', { class: 'draft-main stack' },
+      draft.versions?.length > 0 && draftVersions(draft),
       draft.post && h('div', { class: 'post-meta' },
         h('strong', {}, 'Результат:'), h('span', {}, `♥ ${fmt(draft.post.likes)}`), h('span', {}, `↻ ${fmt(draft.post.reposts)}`),
         h('span', {}, `💬 ${fmt(draft.post.replies)}`), draft.post.views !== null && h('span', {}, `👁 ${fmt(draft.post.views)}`)),
@@ -1651,7 +1743,7 @@ function renderContentDraft(draft) {
         h('span', { class: 'muted' }, 'Документ (PDF)'),
         mediaFile(draft.document_file, { label: documentName(draft.document_file) })),
       draft.status === 'published' && postAnalyticsSection(draft),
-      draft.warning && h('p', { class: 'error' }, `Довше за ${LIMIT[draft.platform]} символів.`),
+      draft.warning && h('p', { class: 'error' }, `Довше за ${draft.text_limit?.limit ?? LIMIT[draft.platform]} символів.`),
       draft.telegram?.error && h('p', { class: 'error' }, `Telegram: ${draft.telegram.error}`),
       sending && h('p', { class: 'error' }, 'Стан доставки в Telegram невідомий. Перевірте канал; автоматично ця чернетка повторно не надсилається.'),
     ),

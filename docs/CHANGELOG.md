@@ -7,6 +7,40 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.16.0 — 2026-12-15
+
+One idea, several platforms: a draft can have versions for the persona's other
+accounts, linked to it, and their results are compared side by side.
+
+### Added
+
+- **Draft versions.** `draft_create` with `version_of` makes a version of
+  another draft for any draft platform where the draft's persona has an
+  account (X → Threads, X → LinkedIn, a second X account…); the persona comes
+  from that draft, the account may be omitted when there is one, and
+  `signal_ids` default to that draft's. One open version per idea and account.
+  `draft_get` and `drafts_list` return `idea_id`, `parent_id` and `versions`
+  (the other drafts of the idea with their status); `draft_get` also returns
+  `version_targets`: where a version can still go, with the persona's rules for
+  that platform (`platforms.<platform>`) and the text limit.
+- **`content_performance_get` → `ideas`.** An idea published as several
+  versions, each with its numbers; `best` is the version with the highest
+  `vs_median`, since raw numbers of different platforms do not compare.
+- **Web UI.** The draft card lists the idea's other versions with their status;
+  «Версія для…» picks another account of the persona, shows its rules and the
+  text limit, and saves the version.
+
+### Changed
+
+- **Text limits come from the platform catalog** (`text: { limit, hard }`)
+  for drafts, versions and the web UI counter. Same values as before.
+
+### Upgrading
+
+- One additive migration (`20261216_draft_versions`: `drafts.parent_id`,
+  `drafts.idea_id`); it runs on the next start. Back up first
+  (`npm run nyra -- backup`). Existing drafts are each their own idea.
+
 ## 5.15.0 — 2026-12-15
 
 The X reply routine can be counted: replies under other people's posts per
