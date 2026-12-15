@@ -1,7 +1,8 @@
 import * as mcpDb from '../db.js';
 import { mcpExecutor } from '../../services/sql.js';
 import { ChannelStatsRepository, utcDay } from '../../teapot/repositories/ChannelStatsRepository.js';
-import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../../teapot/repositories/ProfileMetricsRepository.js';
+import { ProfileMetricsRepository, PROFILE_METRIC_KEYS, profileMetricKeys } from '../../teapot/repositories/ProfileMetricsRepository.js';
+import { PLATFORM_CATALOG, PROFILE_METRIC_PLATFORMS } from '../../../platforms/catalog.js';
 import { personaIndex, personaProperty, personaScopeCondition } from '../personas.js';
 import { REPORTS } from '../../../config/app.config.js';
 import { replyRoutine, UNKNOWN_REASONS } from '../../services/ReplyRoutine.js';
@@ -15,8 +16,9 @@ import { isTimeZone } from '../../../shared/zonedDay.js';
  * every Telegram collection (scraper_run platform telegram) stores.
  * twitter_profile_stats — followers and following of X profiles per day,
  * from the snapshot every X collection (scraper_run platform twitter) stores.
- * linkedin_profile_stats — LinkedIn profile numbers the author entered by
- * hand (linkedin_profile_metrics_record), with history and change.
+ * profile_metrics_get — profile numbers the author entered by hand for any
+ * platform (profile_metrics_record), with history and change.
+ * linkedin_profile_stats — the same for LinkedIn, in its earlier shape.
  * twitter_reply_routine — on how many local days the author replied under
  * other people's X posts, replies per day, and which days are unknown.
  */
@@ -49,14 +51,7 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
       const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
       const profiles = [];
       for (const row of rows) {
-        const latest = await profileMetrics.latest(row.id);
-        const history = await profileMetrics.history(row.id, fromDay);
-        const change = {};
-        for (const key of PROFILE_METRIC_KEYS) {
-          const values = history.map(entry => entry[key]).filter(value => value !== null);
-          change[key] = values.length > 1 ? values.at(-1) - values[0] : null;
-        }
-        const entered = Object.values(latest).some(Boolean);
+        const { latest, change, history, entered } = await profileNumbers(profileMetrics, row.id, fromDay, PROFILE_METRIC_KEYS);
         profiles.push({
           account: `linkedin/${row.username}`,
           persona: personas.get(`linkedin/${row.username}`) ?? personas.get(`linkedin/${row.username.toLowerCase()}`) ?? null,
@@ -69,6 +64,55 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
       return {
         days, from_day: fromDay, count: profiles.length, profiles,
         ...(profiles.length ? {} : { note: 'No LinkedIn numbers entered yet: ask the author for them and use linkedin_profile_metrics_record.' }),
+      };
+    },
+  }, {
+    name: 'profile_metrics_get',
+    description:
+      'Profile numbers entered by hand (profile_metrics_record) over time, for any platform that has them: ' +
+      PROFILE_METRIC_PLATFORMS.map(platform => `${platform} (${profileMetricKeys(platform).join(', ')})`).join(', ') + '. ' +
+      'metrics describes each number (label; window_days = the period it covers, null = a count at that moment). ' +
+      'Each latest value shows the day it was entered; change is the last minus the first entry inside the window; ' +
+      'history has one entry per day. Filter by persona, platform or account. Without persona, profiles of personas ' +
+      'that must be named are not returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        persona: personaProperty,
+        platform: { type: 'string', enum: PROFILE_METRIC_PLATFORMS },
+        account: { type: 'string', minLength: 1, description: 'Profile as "platform/username" (or a username with platform).' },
+        days: { type: 'integer', minimum: 1, maximum: 730, default: 90, description: 'History window in days.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async handler({ persona, platform, account, days = 90 } = {}, scope) {
+      const prefix = account?.match(/^([a-z]+)\//i)?.[1]?.toLowerCase() ?? null;
+      if (prefix && platform && prefix !== platform) throw new Error(`account ${account} is not a ${platform} account.`);
+      const only = platform ?? prefix;
+      if (only && !PROFILE_METRIC_PLATFORMS.includes(only)) {
+        throw new Error(`${only} has no hand-entered profile numbers. Platforms that have: ${PROFILE_METRIC_PLATFORMS.join(', ')}.`);
+      }
+      const platforms = only ? [only] : PROFILE_METRIC_PLATFORMS;
+      const personas = await personaIndex();
+      const fromDay = utcDay(new Date(Date.now() - (days - 1) * MS_PER_DAY));
+      const profiles = [];
+      for (const name of platforms) {
+        const keys = profileMetricKeys(name);
+        for (const row of await platformAccounts(db, name, { persona, account, scope })) {
+          const { latest, change, history, entered } = await profileNumbers(profileMetrics, row.id, fromDay, keys);
+          profiles.push({
+            account: `${name}/${row.username}`, platform: name,
+            persona: personas.get(`${name}/${row.username}`) ?? personas.get(`${name}/${row.username.toLowerCase()}`) ?? null,
+            latest, change, history,
+            ...(entered ? {} : { note: 'Nothing entered yet: ask the author for the numbers and use profile_metrics_record.' }),
+          });
+        }
+      }
+      return {
+        days, from_day: fromDay,
+        metrics: Object.fromEntries(platforms.map(name => [name, PLATFORM_CATALOG[name].profileMetrics])),
+        count: profiles.length, profiles,
+        ...(profiles.length ? {} : { note: 'No profile numbers entered yet: ask the author for them and use profile_metrics_record.' }),
       };
     },
   }, {
@@ -202,6 +246,18 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
 }
 
 /** Accounts of one platform, narrowed to a username and the persona scope. */
+/** Latest value, change in the window and per-day history of hand-entered profile numbers. */
+async function profileNumbers(repo, accountId, fromDay, keys) {
+  const latest = await repo.latest(accountId, keys);
+  const history = await repo.history(accountId, fromDay, keys);
+  const change = {};
+  for (const key of keys) {
+    const values = history.map(entry => entry[key]).filter(value => value !== null);
+    change[key] = values.length > 1 ? values.at(-1) - values[0] : null;
+  }
+  return { latest, change, history, entered: Object.values(latest).some(Boolean) };
+}
+
 async function platformAccounts(db, platform, { persona, account, scope }) {
   const conds = ['a.platform = ?'];
   const params = [platform];

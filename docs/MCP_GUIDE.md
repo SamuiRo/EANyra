@@ -328,6 +328,34 @@ linkedin_profile_stats({"persona":"example-brand","days":90})
 мінус перший запис у вікні) і `history`. Профілі ізольованих персон —
 лише з їхньою персоною.
 
+### Показники профілю будь-якої платформи
+
+Те саме для кожної платформи, де цифр профілю не збирають: які цифри є в
+платформи, задає каталог платформ (`profileMetrics` у
+`src/platforms/catalog.js`), а не код під акаунт. Зараз це LinkedIn (цифри
+вище) і Threads (`followers`, `views_7d`, `views_30d` з Insights).
+
+```text
+profile_metrics_record({"account":"threads/example.handle","metrics":{"followers":52,"views_7d":1800}})
+profile_metrics_record({"persona":"example-brand","platform":"threads","day":"2026-12-14","metrics":{"followers":48}})
+profile_metrics_get({"persona":"example-brand"})
+profile_metrics_get({"platform":"threads","days":28})
+```
+
+- Платформа береться з `platform`, з префікса `account` або з єдиного
+  акаунта персони з такими цифрами.
+- `metrics` — цифри за ключами цієї платформи; невідомий ключ відхиляється
+  зі списком відомих.
+- `profile_metrics_get` повертає `metrics` (опис кожної цифри: `label` і
+  `window_days` — за скільки днів цифра, `null` — стан на момент) і на
+  кожен профіль `latest`, `change`, `history`, як `linkedin_profile_stats`.
+- Нова цифра або нова ручна платформа — це новий ключ у каталозі з
+  `window_days`, наприклад цифра «за 7 днів» поруч із «за 90 днів».
+
+LinkedIn-інструменти пишуть і читають ті самі дані. До v5.17.0 вони лежали
+в таблиці `profile_metrics`; міграція скопіювала їх у `profile_metric_values`,
+а стара таблиця лишилась без змін.
+
 ### Статистика постів LinkedIn
 
 Цифри з LinkedIn → Post analytics вносяться знімками: кожен виклик додає

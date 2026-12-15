@@ -14,13 +14,13 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 
-import { PLATFORM_CATALOG, DRAFT_PLATFORMS, textLimit } from '../../platforms/catalog.js';
+import { PLATFORM_CATALOG, DRAFT_PLATFORMS, PROFILE_METRIC_PLATFORMS, profileMetrics, textLimit } from '../../platforms/catalog.js';
 import { mergePersonaContext, isIsolated } from '../../config/personaConfig.js';
 import { normalizeAccount } from '../../config/accountConfig.js';
 import { parseJson } from './sql.js';
 import { linkPublishedDrafts, platformIdFromUrl } from './draftLinks.js';
 import { parseFrequency } from '../../shared/frequency.js';
-import { ProfileMetricsRepository, PROFILE_METRIC_KEYS } from '../teapot/repositories/ProfileMetricsRepository.js';
+import { ProfileMetricsRepository } from '../teapot/repositories/ProfileMetricsRepository.js';
 import {
   PostAnalyticsRepository, POST_ANALYTICS_COUNT_KEYS, OUT_OF_NETWORK, POST_FORMATS, MAX_DEMOGRAPHICS,
 } from '../teapot/repositories/PostAnalyticsRepository.js';
@@ -401,42 +401,62 @@ export class ContentService {
   }
 
   /**
-   * Profile numbers the author read on the platform's dashboard (LinkedIn:
-   * search appearances, profile viewers, post impressions, followers,
-   * connections) for one day. Entering the same day again changes only the
-   * numbers given. The account must be configured; an account of a persona
-   * that must be named is refused unless that persona is named.
+   * Profile numbers the author read on a platform's own dashboard for one day
+   * (LinkedIn: search appearances, profile viewers…; Threads: followers,
+   * views…). Which numbers a platform has is in the platform catalog
+   * (profileMetrics). Entering the same day again changes only the numbers
+   * given. The account must be configured; an account of a persona that must
+   * be named is refused unless that persona is named.
+   *
+   * `metrics` holds the numbers by key; the LinkedIn tool passes them as
+   * top-level fields instead (`...values`), which still works.
+   * The platform comes from `platform`, the "platform/" prefix of `account`,
+   * or the only account with profile metrics of `persona`.
    */
-  async recordProfileMetrics({ account, persona, day, note = null, ...values }, scope) {
-    const platform = 'linkedin';
+  async recordProfileMetrics({ platform: given, account, persona, day, note = null, metrics, ...values }, scope) {
     const hidden = await this.#hidden(scope);
-    const configured = (await this.loadAccounts()).filter(entry => entry.platform === platform && entry.archive !== true);
-    let username = account ? normalizeAccount(String(account).replace(/^linkedin\//i, ''), platform) : null;
+    const configured = (await this.loadAccounts()).filter(entry => entry.archive !== true && PROFILE_METRIC_PLATFORMS.includes(entry.platform));
+    const prefix = account ? String(account).match(/^([a-z]+)\//i)?.[1]?.toLowerCase() : null;
+    if (given && prefix && given !== prefix) throw new Error(`account ${account} is not a ${given} account.`);
+    let platform = given ?? (PROFILE_METRIC_PLATFORMS.includes(prefix) ? prefix : null);
+    if (prefix && !platform) throw new Error(`${prefix} has no hand-entered profile numbers. Platforms that have: ${PROFILE_METRIC_PLATFORMS.join(', ')}.`);
+    if (platform && !profileMetrics(platform)) {
+      throw new Error(`${platform} has no hand-entered profile numbers. Platforms that have: ${PROFILE_METRIC_PLATFORMS.join(', ')}.`);
+    }
+    let username = account && platform ? normalizeAccount(String(account).replace(new RegExp(`^${platform}/`, 'i'), ''), platform) : null;
+    if (account && !platform) throw new Error('Name the platform: pass platform, or account as "platform/username".');
     if (!username) {
       const personas = await this.loadPersonas();
-      const candidates = configured.filter(entry => persona
-        ? personas.some(p => p.slug === persona && p.accounts.some(ref => ref.platform === platform && ref.username === entry.username))
-        : !hidden.accounts.includes(`${platform}/${entry.username}`));
+      const candidates = configured.filter(entry => (!platform || entry.platform === platform) && (persona
+        ? personas.some(p => p.slug === persona && p.accounts.some(ref => ref.platform === entry.platform && ref.username === entry.username))
+        : !hidden.accounts.includes(`${entry.platform}/${entry.username}`)));
+      const name = platform ? PLATFORM_CATALOG[platform].displayName : 'profile-number';
       if (candidates.length !== 1) {
         throw new Error(candidates.length
-          ? `Several LinkedIn accounts: name one of ${candidates.map(entry => `linkedin/${entry.username}`).join(', ')}.`
-          : 'No configured LinkedIn account. Add it in «Акаунти» first.');
+          ? `Several ${name} accounts: name one of ${candidates.map(entry => `${entry.platform}/${entry.username}`).join(', ')}.`
+          : `No configured ${name} account${persona ? ` of persona "${persona}"` : ''}. Add it in «Акаунти» first.`);
       }
+      platform = candidates[0].platform;
       username = candidates[0].username;
     }
     const target = await this.#resolveTarget({ platform, account: username, persona });
     if (!persona && hidden.accounts.includes(`${platform}/${target.account}`)) {
-      throw new Error(`linkedin/${target.account} belongs to a persona that must be named: pass persona.`);
+      throw new Error(`${platform}/${target.account} belongs to a persona that must be named: pass persona.`);
     }
 
+    const definitions = profileMetrics(platform);
+    const keys = Object.keys(definitions);
+    const known = `${keys.map(key => `${key} (${definitions[key].label})`).join(', ')}`;
+    const source = metrics ?? Object.fromEntries(keys.filter(key => key in values).map(key => [key, values[key]]));
+    if (typeof source !== 'object' || source === null || Array.isArray(source)) throw new Error('metrics must be an object: metric → number.');
     const numbers = {};
-    for (const key of PROFILE_METRIC_KEYS) {
-      const value = values[key];
+    for (const [key, value] of Object.entries(source)) {
+      if (!keys.includes(key)) throw new Error(`Unknown ${platform} profile number "${key}". ${PLATFORM_CATALOG[platform].displayName} has: ${known}.`);
       if (value === undefined || value === null) continue;
       if (!Number.isInteger(value) || value < 0) throw new Error(`${key} must be a whole number of at least 0.`);
       numbers[key] = value;
     }
-    if (!Object.keys(numbers).length) throw new Error(`Give at least one number: ${PROFILE_METRIC_KEYS.join(', ')}.`);
+    if (!Object.keys(numbers).length) throw new Error(`Give at least one number: ${known}.`);
     const today = this.now().toISOString().slice(0, 10);
     const entryDay = day ?? today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDay) || Number.isNaN(new Date(`${entryDay}T00:00:00Z`).getTime())) {
@@ -454,9 +474,9 @@ export class ContentService {
       accountRow = await this.db.get('SELECT id FROM accounts WHERE platform = ? AND username = ?', [platform, target.account]);
     }
     const repo = new ProfileMetricsRepository(this.db);
-    const before = await repo.day(accountRow.id, entryDay);
-    const entry = await repo.record(accountRow.id, entryDay, numbers, { note: note?.trim() || null, at: this.now() });
-    return { account: `${platform}/${target.account}`, persona: target.persona, entry, updated: Boolean(before) };
+    const before = await repo.day(accountRow.id, entryDay, keys);
+    const entry = await repo.record(accountRow.id, entryDay, numbers, { note: note?.trim() || null, at: this.now(), keys });
+    return { account: `${platform}/${target.account}`, platform, persona: target.persona, entry, updated: Boolean(before) };
   }
 
   /**

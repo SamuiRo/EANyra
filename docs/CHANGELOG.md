@@ -7,6 +7,36 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.17.0 — 2026-12-15
+
+Profile numbers entered by hand work for any platform: which numbers a
+platform has is in the platform catalog.
+
+### Added
+
+- **`profile_metrics_record` / `profile_metrics_get` (MCP).** Enter and read
+  the numbers the author reads on a platform's own dashboard, for any platform
+  whose catalog entry has `profileMetrics`: LinkedIn (search appearances,
+  profile viewers, post impressions, followers, connections) and Threads
+  (followers, views in the past 7 and 30 days). Filter by persona, platform or
+  account; `metrics` describes each number with `window_days` (the period it
+  covers, or null for a count at that moment). A new number or a new manual
+  platform is a catalog entry, not code.
+- MCP tool inputs may now take a map with free keys (`metrics`).
+
+### Changed
+
+- **`linkedin_profile_metrics_record` / `linkedin_profile_stats`** work as
+  before on the new storage (`profile_metric_values`, one row per account,
+  day and number).
+
+### Upgrading
+
+- One additive migration (`20261217_profile_metric_values`): the new table,
+  filled with a copy of every LinkedIn number in `profile_metrics`, which stays
+  as it was and is no longer written. It runs on the next start. Back up first
+  (`npm run nyra -- backup`).
+
 ## 5.16.0 — 2026-12-15
 
 One idea, several platforms: a draft can have versions for the persona's other

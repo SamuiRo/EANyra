@@ -354,6 +354,29 @@ const migrations = [
       await addIndexIfMissing(queryInterface, 'drafts', 'drafts_idea', ['idea_id'], transaction);
     },
   },
+  {
+    name: '20261217_profile_metric_values',
+    async up({ queryInterface, transaction }) {
+      // Profile numbers entered by hand for any platform: one row per account,
+      // day and metric; which metrics a platform has is in the platform
+      // catalog. LinkedIn's entries are copied over from profile_metrics,
+      // which stays as it was.
+      await createTableIfMissing(queryInterface, 'profile_metric_values', {
+        account_id:  { type: DataTypes.INTEGER, allowNull: false, primaryKey: true, references: { model: 'accounts', key: 'id' }, onDelete: 'CASCADE' },
+        day:         { type: DataTypes.STRING(10), allowNull: false, primaryKey: true },
+        metric:      { type: DataTypes.STRING(48), allowNull: false, primaryKey: true },
+        value:       { type: DataTypes.INTEGER, allowNull: false },
+        note:        { type: DataTypes.TEXT, allowNull: true },
+        recorded_at: { type: DataTypes.DATE, allowNull: false },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'profile_metric_values', 'profile_metric_values_metric', ['account_id', 'metric', 'day'], transaction);
+      for (const metric of ['search_appearances', 'profile_views', 'post_impressions', 'followers', 'connections']) {
+        await queryInterface.sequelize.query(`
+          INSERT OR IGNORE INTO profile_metric_values (account_id, day, metric, value, note, recorded_at)
+          SELECT account_id, day, '${metric}', ${metric}, note, recorded_at FROM profile_metrics WHERE ${metric} IS NOT NULL`, { transaction });
+      }
+    },
+  },
 ];
 
 export class SchemaMigrator {

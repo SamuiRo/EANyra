@@ -33,7 +33,12 @@ function convert(definition) {
       return field;
     case 'boolean': return z.boolean();
     case 'array': return z.array(convert(definition.items ?? {}));
-    case 'object': return z.object(jsonSchemaToZod(definition));
+    case 'object':
+      // A map with free keys (e.g. metric → number) keeps its keys.
+      if (definition.additionalProperties && typeof definition.additionalProperties === 'object' && !definition.properties) {
+        return z.record(z.string(), convert(definition.additionalProperties));
+      }
+      return z.object(jsonSchemaToZod(definition));
     default: return z.any();
   }
 }

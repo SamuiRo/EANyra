@@ -22,7 +22,9 @@ test('Threads is a manual platform: accounts with dots, drafts, no collector num
     id: 'threads', displayName: 'Threads', output: 'posts', session: null,
     collection: PLATFORM_CATALOG.threads.collection, publishing: 'manual', metrics: 'manual',
     text: { limit: 500, hard: true },
+    profileMetrics: PLATFORM_CATALOG.threads.profileMetrics,
   });
+  assert.deepEqual(Object.keys(PLATFORM_CATALOG.threads.profileMetrics), ['followers', 'views_7d', 'views_30d']);
   assert.deepEqual(MANUAL_METRICS_PLATFORMS, ['threads']);
   assert.deepEqual(parseAccountRef('threads/@Example.Handle'), { platform: 'threads', username: 'example.handle' });
   assert.throws(() => parseAccountRef('twitter/example.handle'), /Invalid twitter username/);

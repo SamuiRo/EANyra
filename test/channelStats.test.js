@@ -242,13 +242,14 @@ test('LinkedIn profile numbers are entered by hand per day and read back with hi
   const accounts = [
     { username: 'example_public_in', platform: 'linkedin' },
     { username: 'example_hidden_in', platform: 'linkedin' },
+    { username: 'example.public', platform: 'threads' },
   ];
   const accountsPath = path.join(dir, 'accounts.json');
   await fs.writeFile(accountsPath, JSON.stringify(accounts));
   const context = path.join(dir, 'context');
   await fs.mkdir(path.join(context, 'personas'), { recursive: true });
   await fs.mkdir(path.join(context, 'projects'), { recursive: true });
-  await fs.writeFile(path.join(context, 'personas', 'example-public.yaml'), 'accounts: ["linkedin/example_public_in"]\nprojects: []\n');
+  await fs.writeFile(path.join(context, 'personas', 'example-public.yaml'), 'accounts: ["linkedin/example_public_in", "threads/example.public"]\nprojects: []\n');
   await fs.writeFile(path.join(context, 'personas', 'example-hidden.yaml'), 'disclosure: isolated\naccounts: ["linkedin/example_hidden_in"]\nprojects: []\n');
   assert.deepEqual((await new UserContextRepository(models, context, accountsPath).sync()).errors, []);
   await sequelize.close();
@@ -308,4 +309,23 @@ test('LinkedIn profile numbers are entered by hand per day and read back with hi
   assert.equal(week.profiles[0].change.followers, null, 'one entry in the window has no change');
   assert.equal((await call('linkedin_profile_stats', { account: 'linkedin/example_hidden_in' })).count, 0);
   assert.equal((await call('linkedin_profile_stats', { persona: 'example-hidden' })).profiles[0].latest.followers.value, 9);
+
+  // The same numbers through the tools for any platform, next to Threads.
+  const threads = await call('profile_metrics_record', { account: 'threads/example.public', day: day(3), metrics: { followers: 48, views_7d: 1200 } });
+  assert.deepEqual([threads.platform, threads.persona, threads.entry.followers, threads.entry.views_30d], ['threads', 'example-public', 48, null]);
+  await call('profile_metrics_record', { persona: 'example-public', platform: 'threads', metrics: { followers: 53 } });
+  assert.match(await error('profile_metrics_record', { account: 'threads/example.public', metrics: { connections: 1 } }), /Unknown threads profile number/);
+  assert.match(await error('profile_metrics_record', { account: 'threads/example.public', metrics: { followers: -1 } }), /followers|>=0|greater/i);
+
+  const mine = await call('profile_metrics_get', { persona: 'example-public' });
+  assert.deepEqual(mine.profiles.map(entry => entry.account), ['linkedin/example_public_in', 'threads/example.public']);
+  assert.deepEqual(Object.keys(mine.metrics), ['linkedin', 'threads']);
+  assert.equal(mine.metrics.threads.views_7d.window_days, 7);
+  const threadsProfile = mine.profiles.find(entry => entry.platform === 'threads');
+  assert.deepEqual([threadsProfile.latest.followers.value, threadsProfile.change.followers, threadsProfile.history.length], [53, 5, 2]);
+  assert.deepEqual(mine.profiles[0].latest.search_appearances, { value: 55, day: day(6) }, 'LinkedIn numbers are the same as linkedin_profile_stats');
+  const onlyThreads = await call('profile_metrics_get', { platform: 'threads' });
+  assert.deepEqual(onlyThreads.profiles.map(entry => entry.account), ['threads/example.public']);
+  assert.doesNotMatch(JSON.stringify(await call('profile_metrics_get', {})), /hidden/);
+  assert.match(await error('profile_metrics_get', { account: 'twitter/example' }), /no hand-entered profile numbers/);
 });

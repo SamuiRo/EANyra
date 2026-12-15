@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 
 import { PATHS, EAVEXA } from '../../../config/app.config.js';
 import { validateAccounts } from '../../../config/accountConfig.js';
-import { PLATFORM_CATALOG, MANUAL_METRICS_PLATFORMS } from '../../../platforms/catalog.js';
+import { PLATFORM_CATALOG, MANUAL_METRICS_PLATFORMS, PROFILE_METRIC_PLATFORMS } from '../../../platforms/catalog.js';
 import * as mcpDb from '../db.js';
 import { loadPersonas } from '../personas.js';
 import { loadGlobalContext } from '../context.js';
@@ -344,6 +344,32 @@ export function buildContentTools({ publications, content = createContentService
           day: { type: 'string', description: 'The day the numbers were read, YYYY-MM-DD; default today.' },
           ...Object.fromEntries(PROFILE_METRIC_KEYS.map(key => [key, { type: 'integer', minimum: 0, description: PROFILE_METRICS[key] }])),
           note: { type: 'string', maxLength: 2000, description: 'Optional context, e.g. "after the carousel post".' },
+        },
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      handler: ({ metrics: _metrics, ...args }, scope) => content.recordProfileMetrics({ ...args, platform: 'linkedin' }, scope),
+    },
+    {
+      name: 'profile_metrics_record',
+      description:
+        'Enter the profile numbers the author reads on a platform\'s own dashboard for one day, for any platform ' +
+        'that has them (they are not collected, so they are entered by hand). Per platform: ' +
+        PROFILE_METRIC_PLATFORMS.map(platform => `${platform}: ${Object.entries(PLATFORM_CATALOG[platform].profileMetrics)
+          .map(([key, definition]) => `${key} (${definition.label})`).join(', ')}`).join('; ') + '. ' +
+        'profile_metrics_get returns the history. Entering the same day again changes only the numbers given. Only ' +
+        'enter numbers the author gave or confirmed; never estimate them.',
+      inputSchema: {
+        type: 'object', required: ['metrics'],
+        properties: {
+          platform: { type: 'string', enum: PROFILE_METRIC_PLATFORMS, description: 'May be omitted when account has the "platform/" prefix, or persona has one such account.' },
+          account: { type: 'string', minLength: 1, description: 'Configured account, e.g. "threads/example.handle"; may be omitted when there is only one.' },
+          persona: { type: 'string', minLength: 1, description: 'Optional; must be the account\'s persona. Required for personas that must be named.' },
+          day: { type: 'string', description: 'The day the numbers were read, YYYY-MM-DD; default today.' },
+          metrics: {
+            type: 'object', description: 'The numbers by metric key of that platform, e.g. {"followers": 52, "views_7d": 1800}.',
+            additionalProperties: { type: 'integer', minimum: 0 },
+          },
+          note: { type: 'string', maxLength: 2000, description: 'Optional context, e.g. "after the viral post".' },
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
