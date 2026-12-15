@@ -310,6 +310,16 @@ test('LinkedIn profile numbers are entered by hand per day and read back with hi
   assert.equal((await call('linkedin_profile_stats', { account: 'linkedin/example_hidden_in' })).count, 0);
   assert.equal((await call('linkedin_profile_stats', { persona: 'example-hidden' })).profiles[0].latest.followers.value, 9);
 
+  // Profile viewers over 7 days: a number of its own, next to the 90-day one.
+  await call('linkedin_profile_metrics_record', { account: 'example_public_in', day: day(6), profile_views_7d: 0 });
+  const viewers = (await call('linkedin_profile_stats', { account: 'example_public_in' })).profiles[0];
+  assert.deepEqual(viewers.history.at(-1).profile_views_7d, 0);
+  assert.deepEqual(viewers.history.at(-1).profile_views, 12, 'the 90-day number stays');
+  assert.equal(viewers.history[0].profile_views_7d, null);
+  await call('profile_metrics_record', { account: 'linkedin/example_public_in', day: day(1), metrics: { profile_views_7d: 7 } });
+  const viaGeneric = (await call('profile_metrics_get', { account: 'linkedin/example_public_in' })).profiles[0];
+  assert.deepEqual([viaGeneric.latest.profile_views_7d.value, viaGeneric.change.profile_views_7d], [7, 7]);
+
   // The same numbers through the tools for any platform, next to Threads.
   const threads = await call('profile_metrics_record', { account: 'threads/example.public', day: day(3), metrics: { followers: 48, views_7d: 1200 } });
   assert.deepEqual([threads.platform, threads.persona, threads.entry.followers, threads.entry.views_30d], ['threads', 'example-public', 48, null]);

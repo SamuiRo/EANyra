@@ -39,6 +39,7 @@ export const PLATFORM_CATALOG = Object.freeze({
     profileMetrics: Object.freeze({
       search_appearances: metric('Search appearances in the past 7 days', 7),
       profile_views:      metric('Profile viewers in the past 90 days', 90),
+      profile_views_7d:   metric('Profile viewers in the past 7 days', 7),
       post_impressions:   metric('Post impressions in the past 7 days', 7),
       followers:          metric('Followers'),
       connections:        metric('Connections'),

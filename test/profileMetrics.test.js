@@ -44,7 +44,8 @@ async function setup(t) {
 
 test('which profile numbers a platform has is in the platform catalog, each with its window', () => {
   assert.deepEqual(PROFILE_METRIC_PLATFORMS, ['linkedin', 'threads']);
-  assert.deepEqual(PROFILE_METRIC_KEYS, ['search_appearances', 'profile_views', 'post_impressions', 'followers', 'connections']);
+  assert.deepEqual(PROFILE_METRIC_KEYS, ['search_appearances', 'profile_views', 'profile_views_7d', 'post_impressions', 'followers', 'connections']);
+  assert.deepEqual([profileMetrics('linkedin').profile_views.window_days, profileMetrics('linkedin').profile_views_7d.window_days], [90, 7]);
   assert.deepEqual(profileMetricKeys('threads'), ['followers', 'views_7d', 'views_30d']);
   assert.deepEqual(profileMetrics('linkedin').search_appearances, { label: 'Search appearances in the past 7 days', window_days: 7 });
   assert.equal(profileMetrics('linkedin').followers.window_days, null, 'a count at that moment');
@@ -67,8 +68,8 @@ test('the migration copies LinkedIn numbers from profile_metrics and leaves that
   const repo = new ProfileMetricsRepository(db);
   const history = await repo.history(id, '2026-11-01', PROFILE_METRIC_KEYS);
   assert.deepEqual(history, [
-    { day: '2026-12-01', search_appearances: 40, profile_views: null, post_impressions: 900, followers: 100, connections: 300, note: 'example start' },
-    { day: '2026-12-08', search_appearances: 55, profile_views: 12, post_impressions: null, followers: 104, connections: null, note: null },
+    { day: '2026-12-01', search_appearances: 40, profile_views: null, profile_views_7d: null, post_impressions: 900, followers: 100, connections: 300, note: 'example start' },
+    { day: '2026-12-08', search_appearances: 55, profile_views: 12, profile_views_7d: null, post_impressions: null, followers: 104, connections: null, note: null },
   ]);
   assert.equal(Number((await db.get('SELECT COUNT(*) AS n FROM profile_metrics')).n), 2, 'the old table keeps its rows');
   assert.deepEqual(await migrator.migrate(), [], 'nothing runs twice');
@@ -92,6 +93,11 @@ test('profile numbers of any catalog platform are entered by persona, account or
   // LinkedIn's fields at the top level still work (linkedin_profile_metrics_record).
   const linkedin = await content.recordProfileMetrics({ platform: 'linkedin', followers: 104, search_appearances: 55 });
   assert.deepEqual([linkedin.account, linkedin.entry.day, linkedin.entry.followers, linkedin.entry.connections], ['linkedin/example-brand', '2026-12-15', 104, null]);
+  // Profile viewers over 7 days sit next to the 90-day number; one does not touch the other.
+  const week = await content.recordProfileMetrics({ platform: 'linkedin', day: '2026-12-15', profile_views: 40, profile_views_7d: 0 });
+  assert.deepEqual([week.entry.profile_views, week.entry.profile_views_7d, week.entry.followers], [40, 0, 104]);
+  const generic = await content.recordProfileMetrics({ account: 'linkedin/example-brand', day: '2026-12-15', metrics: { profile_views_7d: 6 } });
+  assert.deepEqual([generic.entry.profile_views, generic.entry.profile_views_7d], [40, 6]);
 
   await assert.rejects(content.recordProfileMetrics({ account: 'threads/example.brand', metrics: { search_appearances: 5 } }),
     /Unknown threads profile number "search_appearances"\. Threads has: followers \(Followers\), views_7d/);

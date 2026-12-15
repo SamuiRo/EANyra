@@ -7,6 +7,25 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.18.0 — 2026-12-15
+
+LinkedIn profile viewers over the past 7 days have a field of their own, for
+the weekly LinkedIn goal (profile viewers and search appearances together).
+
+### Added
+
+- **`profile_views_7d`** in LinkedIn's profile numbers (platform catalog,
+  `window_days: 7`), next to the 90-day `profile_views`. Entered with
+  `linkedin_profile_metrics_record` or `profile_metrics_record` and returned in
+  the history of `linkedin_profile_stats` and `profile_metrics_get`; the web UI
+  card «LinkedIn: показники профілю» has the field and the column.
+
+### Upgrading
+
+- No migration. Entries of `profile_views` (90 days) are unchanged; a 7-day
+  number written only in a note before this version is not moved: enter it
+  again in the new field.
+
 ## 5.17.0 — 2026-12-15
 
 Profile numbers entered by hand work for any platform: which numbers a

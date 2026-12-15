@@ -689,8 +689,8 @@ The registered MCP API is designed to expose:
   with at least one reply out of the last 28, unknown days marked as such;
 - `profile_metrics_record`, `profile_metrics_get` for profile numbers entered
   by hand on any platform that has them in the platform catalog (LinkedIn:
-  search appearances, profile viewers, post impressions, followers,
-  connections; Threads: followers, views in 7 and 30 days) with history;
+  search appearances, profile viewers in 7 and 90 days, post impressions,
+  followers, connections; Threads: followers, views in 7 and 30 days) with history;
   `linkedin_profile_metrics_record`, `linkedin_profile_stats` do the same for
   LinkedIn as before;
 - `post_analytics_record`, `post_analytics_get` for post analytics entered by

@@ -318,8 +318,13 @@ LinkedIn не віддає цифри панелі профілю, тож авт
 ```text
 linkedin_profile_metrics_record({"account":"linkedin/example_name","day":"2026-12-14","search_appearances":55,"profile_views":12,"post_impressions":340,"followers":104,"connections":300})
 linkedin_profile_metrics_record({"profile_views":14,"note":"after the carousel post"})
+linkedin_profile_metrics_record({"day":"2026-12-13","profile_views_7d":0})
 linkedin_profile_stats({"persona":"example-brand","days":90})
 ```
+
+Перегляди профілю LinkedIn показує то за 7, то за 90 днів: `profile_views_7d`
+— за 7 днів (тижневий критерій «перегляди + появи в пошуку»), `profile_views`
+— за 90. Вносьте те поле, вікно якого показано на панелі.
 
 Один запис на акаунт і день; повторний запис того самого дня змінює лише
 передані цифри. `account` можна не вказувати, якщо LinkedIn-акаунт один.

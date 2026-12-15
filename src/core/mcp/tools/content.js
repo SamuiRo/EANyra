@@ -332,7 +332,8 @@ export function buildContentTools({ publications, content = createContentService
       name: 'linkedin_profile_metrics_record',
       description:
         'Enter the LinkedIn profile numbers the author reads on their profile dashboard for one day: search ' +
-        'appearances (past 7 days), profile viewers (past 90 days), post impressions (past 7 days), followers, ' +
+        'appearances (past 7 days), profile viewers (past 7 days: profile_views_7d; past 90 days: profile_views — enter the field ' +
+        'that matches the window LinkedIn shows), post impressions (past 7 days), followers, ' +
         'connections. LinkedIn does not give these to EANyra, so they are entered by hand; linkedin_profile_stats ' +
         'returns the history. Entering the same day again changes only the numbers given. Only enter numbers the ' +
         'author gave or confirmed; never estimate them.',

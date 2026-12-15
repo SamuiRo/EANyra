@@ -32,7 +32,7 @@ export function buildAudienceTools({ db = mcpExecutor(mcpDb) } = {}) {
     name: 'linkedin_profile_stats',
     description:
       'LinkedIn profile numbers over time: search appearances (past 7 days, the main LinkedIn goal), profile ' +
-      'viewers (past 90 days), post impressions (past 7 days), followers and connections. They are entered by ' +
+      'viewers (past 7 days: profile_views_7d, past 90 days: profile_views), post impressions (past 7 days), followers and connections. They are entered by ' +
       'hand (linkedin_profile_metrics_record), so each number shows the day it was last entered; change is the ' +
       'last minus the first entry inside the window. Without persona, profiles of personas that must be named ' +
       'are not returned.',

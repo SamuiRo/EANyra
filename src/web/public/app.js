@@ -2173,6 +2173,7 @@ function postAnalyticsForm(draft, done) {
 
 const PROFILE_METRIC = [
   ['search_appearances', 'Появи в пошуку', 'за 7 днів'],
+  ['profile_views_7d', 'Перегляди профілю', 'за 7 днів'],
   ['profile_views', 'Перегляди профілю', 'за 90 днів'],
   ['post_impressions', 'Покази постів', 'за 7 днів'],
   ['followers', 'Фоловери', ''],
@@ -2216,7 +2217,7 @@ function linkedinProfileCard(stats, plan) {
         history.length ? h('details', {},
           h('summary', {}, `Історія (${history.length})`),
           h('div', { class: 'table-wrap' }, h('table', {},
-            h('thead', {}, h('tr', {}, h('th', {}, 'День'), ...PROFILE_METRIC.map(([, label]) => h('th', {}, label)), h('th', {}, 'Нотатка'))),
+            h('thead', {}, h('tr', {}, h('th', {}, 'День'), ...PROFILE_METRIC.map(([, label, window]) => h('th', {}, window ? `${label} · ${window}` : label)), h('th', {}, 'Нотатка'))),
             h('tbody', {}, history.map(entry => h('tr', {},
               h('td', {}, entry.day),
               ...PROFILE_METRIC.map(([key]) => h('td', {}, entry[key] === null ? '—' : fmt(entry[key]))),
@@ -2253,7 +2254,7 @@ function profileMetricsForm(profile, reload) {
   };
   return h('form', { class: 'filters', onsubmit: submit },
     h('label', {}, 'День', day),
-    ...PROFILE_METRIC.map(([key, label]) => h('label', {}, label, inputs[key])),
+    ...PROFILE_METRIC.map(([key, label, window]) => h('label', {}, window ? `${label} · ${window}` : label, inputs[key])),
     h('label', { class: 'profile-note' }, 'Нотатка', note),
     h('button', { type: 'submit', class: 'primary' }, 'Внести'));
 }
