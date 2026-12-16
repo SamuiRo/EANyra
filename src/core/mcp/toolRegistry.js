@@ -18,6 +18,7 @@ import { buildContentTools, createContentService } from './tools/content.js';
 import { buildAudienceTools } from './tools/audience.js';
 import { buildSourceTools } from './tools/sources.js';
 import { buildAdminTools } from './tools/admin.js';
+import { buildRegistryTools } from './tools/registry.js';
 import { jsonSchemaToZod } from './schema.js';
 
 /** What an AI client may see: never the author scope. */
@@ -41,6 +42,7 @@ export function buildTools({ jobs, publications }) {
     ...buildTelegramPublishingTools(publications, { content }),
     ...buildContentTools({ publications, content }),
     ...buildAdminTools({ jobs, content }),
+    ...buildRegistryTools(),
   ];
 }
 

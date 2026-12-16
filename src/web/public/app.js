@@ -132,7 +132,7 @@ const NAV = [
   { items: [['overview', 'Огляд', 'home']] },
   { label: 'Контент', items: [['content', 'План і чернетки', 'pen'], ['signals', 'Сигнали', 'bulb'], ['posts', 'Архів постів', 'archive']] },
   { items: [['analytics', 'Аналітика', 'chart']] },
-  { label: 'Акаунти й канали', items: [['accounts', 'Акаунти', 'users'], ['telegram-posts', 'Публікації в Telegram', 'send']] },
+  { label: 'Акаунти й канали', items: [['resources', 'Ресурси', 'grid'], ['accounts', 'Акаунти', 'users'], ['telegram-posts', 'Публікації в Telegram', 'send']] },
   { items: [['personas', 'Персони', 'persona']] },
   { label: 'Система', items: [['jobs', 'Задачі збору', 'refresh'], ['settings', 'Налаштування', 'sliders']] },
 ];
@@ -506,6 +506,84 @@ const VIEWS = {
     ]);
     const parts = [perf && performanceCard(perf), linkedinProfileCard(linkedin, plan)].filter(Boolean);
     return parts.length ? parts : card(h('h2', {}, 'Аналітика'), empty('Цифр ще немає: вони з’являться після перших опублікованих чернеток і внесених показників профілю.'));
+  },
+
+  async resources() {
+    const state = VIEWS.resources.state ??= { group: 'character', show: 'all' };
+    const data = await tool('resources_overview', { include_archived: state.show === 'archived' });
+    REGISTRY.data = data;
+    const byId = new Map(data.resources.map(item => [String(item.id), item]));
+    const shownIds = new Set(data.resources.filter(item => ({
+      all: !item.archived, unused: !item.archived && data.unused.includes(item.id),
+      needed: !item.archived && item.status === 'needed', archived: item.archived,
+    })[state.show]).map(item => String(item.id)));
+    const pick = ids => ids.map(id => byId.get(String(id))).filter(item => item && shownIds.has(String(item.id)));
+    const cards = items => h('div', { class: 'resource-grid' }, items.map(resourceCard));
+    const toggle = (value, options) => h('div', { class: 'segmented', role: 'group' }, options.map(([key, label]) =>
+      h('button', { class: key === value.current ? 'active' : '', 'aria-pressed': String(key === value.current), onclick: () => { value.set(key); render(); } }, label)));
+
+    let groups;
+    if (state.group === 'character') {
+      groups = data.characters.filter(character => state.show === 'archived' ? true : !character.archived).map(character => ({
+        head: characterHead(character), items: pick(character.resources),
+        keep: state.show === 'all' || state.show === 'archived',
+        none: 'Ще без платформи: прив’яжіть бота чи канал у формі ресурсу.',
+      }));
+      groups.push({ head: h('h2', {}, 'Без персонажа'), items: pick(data.resources.filter(item => !item.characters.length).map(item => item.id)) });
+    } else if (state.group === 'persona') {
+      groups = data.by_persona.map(entry => ({
+        head: h('div', { class: 'stack tight' }, h('h2', {}, entry.name),
+          entry.missing_platforms.length > 0 && h('p', { class: 'muted' }, 'Бракує: ', entry.missing_platforms.map(platformLabelOf).join(', '))),
+        items: pick(entry.resources),
+      }));
+      groups.push({ head: h('h2', {}, 'Без персони'), items: pick(data.resources.filter(item => !item.personas.length).map(item => item.id)) });
+    } else if (state.group === 'project') {
+      groups = data.by_project.map(entry => ({ head: h('h2', {}, entry.name, !entry.known && h('span', { class: 'muted' }, ' (немає файлу проекту)')), items: pick(entry.resources) }));
+      groups.push({ head: h('h2', {}, 'Без проекту'), items: pick(data.resources.filter(item => !item.projects.length).map(item => item.id)) });
+    } else {
+      groups = data.by_platform.map(entry => ({ head: h('h2', { class: 'row' }, platformMark(entry.platform), entry.label), items: pick(entry.resources) }));
+    }
+    groups = groups.filter(group => group.items.length || group.keep);
+
+    const lacking = [...data.missing.map(entry => `${personaNameOf(entry.persona)}: ${entry.platform_label}`),
+      ...data.resources.filter(item => item.status === 'needed' && !item.archived).map(item => `${item.platform_label}: ${item.name}`)];
+    return [
+      card(
+        h('div', { class: 'row between' },
+          h('div', { class: 'stack tight' }, h('h1', {}, 'Ресурси'),
+            h('p', { class: 'muted' }, `${data.totals.resources} ресурсів · ${data.totals.characters} персонажів · ${data.unused.length} не задіяно`)),
+          h('div', { class: 'row' },
+            h('button', { onclick: () => editCharacter(null) }, 'Додати персонажа'),
+            h('button', { class: 'primary', onclick: () => editResource(null) }, 'Додати ресурс'))),
+        h('p', { class: 'muted' }, 'Усе, що є: акаунти, канали, боти, додатки, сервери, сайти — і за ким вони закріплені. Агенти бачать те саме через resources_overview. Акаунти, які EANyra збирає, з’являються тут самі; «Додати в реєстр» дописує до них нотатку, аватар і зв’язки. Токени й паролі сюди не вносяться.'),
+        lacking.length > 0 && h('div', { class: 'stack tight' }, h('h3', { class: 'row' }, icon('alert'), 'Чого бракує'),
+          h('ul', { class: 'plain-list' }, lacking.map(line => h('li', {}, line)))),
+        h('div', { class: 'row between' },
+          h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Групувати:'),
+            toggle({ current: state.group, set: v => { state.group = v; } },
+              [['character', 'Персонаж'], ['persona', 'Персона'], ['project', 'Проект'], ['platform', 'Платформа']])),
+          h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Показати:'),
+            toggle({ current: state.show, set: v => { state.show = v; } },
+              [['all', 'Усі'], ['unused', 'Не задіяні'], ['needed', 'Треба завести'], ['archived', 'Архів']]))),
+      ),
+      groups.length ? groups.map(group => h('section', { class: 'resource-group stack' }, group.head,
+        group.items.length ? cards(group.items) : h('p', { class: 'muted' }, group.none ?? 'Немає ресурсів, що відповідають фільтру.')))
+        : card(empty(state.show === 'all' ? 'Реєстр порожній — додайте перший ресурс або персонажа.' : 'Нічого не знайдено за цим фільтром.')),
+    ];
+
+    function characterHead(character) {
+      return h('div', { class: 'character-head' },
+        avatarImage(character.avatar, character.name, 'large'),
+        h('div', { class: 'stack tight' },
+          h('div', { class: 'row' }, h('h2', {}, character.name), statusBadge(character.status, character.status_label),
+            character.archived && badge('архів', 'skipped')),
+          character.role && h('p', {}, character.role),
+          character.description && h('p', { class: 'muted preserve' }, character.description),
+          ownerChips({ personas: character.personas, projects: character.projects }),
+          h('div', { class: 'row' },
+            h('button', { class: 'small', onclick: () => editCharacter(character) }, 'Редагувати'),
+            h('button', { class: 'small ghost', onclick: () => archiveRegistry('character', character.id, !character.archived) }, character.archived ? 'Відновити' : 'Архівувати'))));
+    }
   },
 
   async accounts() {
@@ -1176,6 +1254,237 @@ function sessionNames(kind) {
 
 function datalist(id, values) {
   return h('datalist', { id }, values.map(value => h('option', { value })));
+}
+
+// ── Resource registry ─────────────────────────────────────────────────────────
+
+/** The last resources_overview, for the forms (catalog, characters, accounts). */
+const REGISTRY = { data: null };
+const STATUS_KIND = { active: 'ok', main: 'ok', reserved: 'draft', spare: 'draft', idea: 'draft', needed: 'missing', inactive: 'skipped' };
+
+const platformLabelOf = id => REGISTRY.data?.catalog.platforms[id] ?? id;
+const personaNameOf = slug => REGISTRY.data?.catalog.personas.find(p => p.slug === slug)?.name ?? slug;
+const projectNameOf = slug => REGISTRY.data?.catalog.projects.find(p => p.slug === slug)?.name ?? slug;
+const statusBadge = (status, label) => h('span', { class: `badge ${STATUS_KIND[status] ?? 'skipped'}` }, label ?? status);
+
+/** The platform's short sign on its own colour (known platforms), or the first letters of a new one. */
+const PLATFORM_MARKS = { twitter: 'X', linkedin: 'in', telegram: 'TG', threads: '@', discord: 'DC', github: 'GH', instagram: 'IG',
+  tiktok: 'TT', youtube: 'YT', reddit: 'R', steam: 'St', twitch: 'Tw', facebook: 'f', website: 'www', domain: '.', other: '…' };
+function platformMark(platform) {
+  return h('span', { class: `platform-mark pf-${PLATFORM_MARKS[platform] ? platform : 'custom'}`, title: platformLabelOf(platform), 'aria-hidden': 'true' },
+    PLATFORM_MARKS[platform] ?? platform.slice(0, 2).toUpperCase());
+}
+
+/** An avatar from a https link or the media folder; initials when there is none or it fails. */
+function avatarImage(avatar, name, size = '') {
+  const initials = h('span', { class: `avatar initials ${size}`, 'aria-hidden': 'true' },
+    String(name ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map(word => [...word][0]).join('').toUpperCase() || '?');
+  if (!avatar) return initials;
+  const src = /^https:\/\//i.test(avatar) ? avatar : `/api/media/file?path=${encodeURIComponent(avatar)}`;
+  const img = h('img', { class: `avatar ${size}`, src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => img.replaceWith(initials), { once: true });
+  return img;
+}
+
+function ownerChips({ personas = [], characters = [], projects = [] }) {
+  const chips = [
+    ...personas.map(slug => h('span', { class: 'chip' }, 'персона: ', personaNameOf(slug))),
+    ...characters.map(character => h('span', { class: 'chip' }, 'персонаж: ', character.name)),
+    ...projects.map(slug => h('span', { class: 'chip' }, 'проект: ', projectNameOf(slug))),
+  ];
+  return chips.length ? h('div', { class: 'row chips' }, chips) : null;
+}
+
+function resourceCard(item) {
+  const link = item.url && safeLink(item.url, 'Відкрити ↗');
+  return h('article', { class: 'resource-card stack tight' },
+    h('div', { class: 'resource-top' },
+      h('div', { class: 'avatar-wrap' }, avatarImage(item.avatar ?? characterAvatar(item), item.name), platformMark(item.platform)),
+      h('div', { class: 'stack tight grow' },
+        h('h3', {}, item.name),
+        h('div', { class: 'muted' }, [item.platform_label, item.kind_label, item.handle].filter(Boolean).join(' · '))),
+      statusBadge(item.status, item.status_label)),
+    item.purpose && h('p', {}, item.purpose),
+    item.note && h('p', { class: 'preserve' }, item.note),
+    ownerChips(item),
+    h('div', { class: 'row between' },
+      h('div', { class: 'row' }, link, item.collected && badge('збирається', 'running'), item.archived && badge('архів', 'skipped')),
+      h('div', { class: 'row' },
+        item.from_accounts_json
+          ? h('button', { class: 'small', onclick: () => editResource(null, { platform: item.platform, kind: 'account', name: item.name, handle: item.handle, account_key: item.account_key }) }, 'Додати в реєстр')
+          : [h('button', { class: 'small', onclick: () => editResource(item) }, 'Редагувати'),
+            h('button', { class: 'small ghost', onclick: () => archiveRegistry('resource', item.id, !item.archived) }, item.archived ? 'Відновити' : 'Архівувати')])));
+}
+
+function characterAvatar(item) {
+  const characters = REGISTRY.data?.characters ?? [];
+  return item.characters.map(ref => characters.find(c => c.id === ref.id)?.avatar).find(Boolean) ?? null;
+}
+
+async function archiveRegistry(kind, id, archived) {
+  try {
+    await tool(kind === 'resource' ? 'resource_archive' : 'character_archive', { id, archived });
+    toast(archived ? 'В архіві. Нічого не видалено.' : 'Відновлено.');
+    render();
+  } catch (e) {
+    toast(e.message, 8000);
+  }
+}
+
+/** Avatar: a https link, or a picture from this computer saved into the media folder. */
+function avatarField(current, name) {
+  let value = current ?? '';
+  const preview = h('div', {}, avatarImage(value, name(), 'large'));
+  const urlInput = h('input', { type: 'url', placeholder: 'https://…', value: /^https:/i.test(value) ? value : '' });
+  const fileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif' });
+  const status = h('span', { class: 'muted' }, value && !/^https:/i.test(value) ? 'Збережений файл.' : '');
+  const show = () => preview.replaceChildren(avatarImage(value, name(), 'large'));
+  urlInput.addEventListener('change', () => { value = urlInput.value.trim(); status.textContent = ''; show(); });
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    status.textContent = 'Зберігаю…';
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      value = (await tool('avatar_save', { name: name() || file.name, data_base64: data })).avatar;
+      urlInput.value = '';
+      status.textContent = 'Збережено в папці медіа.';
+      show();
+    } catch (e) {
+      status.textContent = e.message;
+    }
+  });
+  const clear = h('button', { type: 'button', class: 'small ghost', onclick: () => { value = ''; urlInput.value = ''; fileInput.value = ''; status.textContent = ''; show(); } }, 'Прибрати');
+  return {
+    node: h('div', { class: 'field' }, h('span', {}, 'Аватар'),
+      h('div', { class: 'row' }, preview, h('div', { class: 'stack tight grow' }, urlInput, fileInput, h('div', { class: 'row' }, status, clear)))),
+    value: () => value,
+  };
+}
+
+function checkList(options, selected) {
+  const boxes = options.map(([value, label]) => {
+    const box = h('input', { type: 'checkbox', value, checked: selected.includes(value) });
+    return { box, node: h('label', { class: 'row' }, box, label) };
+  });
+  return { node: h('div', { class: 'check-list' }, boxes.length ? boxes.map(b => b.node) : h('span', { class: 'muted' }, 'Ще немає.')), value: () => boxes.filter(b => b.box.checked).map(b => b.box.value) };
+}
+
+const listText = text => text.split(',').map(part => part.trim()).filter(Boolean);
+
+function registryLinks(item, { characters }) {
+  const catalog = REGISTRY.data?.catalog ?? { personas: [], projects: [] };
+  const personas = checkList(catalog.personas.map(p => [p.slug, p.name]), item?.personas ?? []);
+  const chars = characters && checkList((REGISTRY.data?.characters ?? []).filter(c => !c.archived).map(c => [String(c.id), c.name]),
+    (item?.characters ?? []).map(c => String(c.id)));
+  const projects = h('input', { type: 'text', value: (item?.projects ?? []).join(', '), list: 'registry-projects', placeholder: 'my-project, other-project' });
+  return {
+    nodes: [
+      field('Персони', personas.node),
+      chars && field('Персонажі', chars.node),
+      field('Проекти', projects, 'Слаги через кому; проект без файлу теж можна вказати.'),
+      datalist('registry-projects', catalog.projects.map(p => p.slug)),
+    ],
+    values: () => ({ personas: personas.value(), ...(chars ? { characters: chars.value() } : {}), projects: listText(projects.value) }),
+  };
+}
+
+function statusSelect(current) {
+  return h('select', {}, Object.entries(REGISTRY.data?.catalog.statuses ?? {}).map(([value, label]) =>
+    h('option', { value, selected: value === (current ?? 'active') }, label)));
+}
+
+function editResource(item, preset = null) {
+  const base = item ?? preset ?? {};
+  const catalog = REGISTRY.data?.catalog ?? { platforms: {}, kinds: {} };
+  const platform = h('input', { type: 'text', value: base.platform ?? '', list: 'registry-platforms', required: true, placeholder: 'telegram' });
+  const kind = h('input', { type: 'text', value: base.kind ?? '', list: 'registry-kinds', required: true, placeholder: 'channel' });
+  const name = h('input', { type: 'text', value: base.name ?? '', required: true });
+  const handle = h('input', { type: 'text', value: base.handle ?? '', placeholder: '@name' });
+  const url = h('input', { type: 'url', value: base.url ?? '', placeholder: 'https://…' });
+  const status = statusSelect(base.status);
+  const purpose = h('input', { type: 'text', value: base.purpose ?? '' });
+  const note = h('textarea', { rows: 5 }, base.note ?? '');
+  const accounts = (REGISTRY.data?.resources ?? []).filter(r => r.account_key && (r.from_accounts_json || r.id === item?.id)).map(r => r.account_key);
+  const accountKey = h('select', {}, [['', '— не збирається —'], ...accounts.map(key => [key, key])]
+    .map(([value, label]) => h('option', { value, selected: value === (base.account_key ?? '') }, label)));
+  const avatar = avatarField(base.avatar, () => name.value.trim());
+  const links = registryLinks(item, { characters: true });
+  const error = h('p', { class: 'error' });
+
+  const form = h('form', { class: 'stack', onsubmit: async event => {
+    event.preventDefault();
+    error.textContent = '';
+    try {
+      const { warnings } = await tool('resource_save', {
+        ...(item ? { id: item.id } : {}),
+        platform: platform.value, kind: kind.value, name: name.value, handle: handle.value, url: url.value,
+        avatar: avatar.value(), status: status.value, purpose: purpose.value, note: note.value,
+        account_key: accountKey.value, ...links.values(),
+      });
+      modal.close();
+      toast([item ? 'Збережено.' : 'Додано до реєстру.', ...(warnings ?? [])].join(' '), warnings?.length ? 8000 : 4000);
+      render();
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  } },
+    h('div', { class: 'form-grid' },
+      field('Платформа', platform, 'Зі списку або своя: mastodon, website…'),
+      field('Тип', kind, 'акаунт, канал, бот, додаток, сервер… або свій'),
+      field('Назва', name),
+      field('Handle', handle),
+      field('Посилання', url),
+      field('Стан', status)),
+    field('Для чого', purpose, 'Одним рядком: що цей ресурс робить або для чого збережений.'),
+    field('Нотатка', note, 'Без токенів і паролів: такі значення не приймаються.'),
+    avatar.node,
+    ...links.nodes,
+    field('Збирається як акаунт', accountKey, 'Акаунт з accounts.json, якщо EANyra його збирає.'),
+    datalist('registry-platforms', Object.keys(catalog.platforms)),
+    datalist('registry-kinds', Object.keys(catalog.kinds)),
+    h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary' }, item ? 'Зберегти' : 'Додати')),
+    error,
+  );
+  const modal = openModal(item ? `Ресурс: ${item.name}` : 'Новий ресурс', form);
+}
+
+function editCharacter(character) {
+  const name = h('input', { type: 'text', value: character?.name ?? '', required: true });
+  const role = h('input', { type: 'text', value: character?.role ?? '', placeholder: 'головний редактор, менеджер заявок…' });
+  const description = h('textarea', { rows: 6 }, character?.description ?? '');
+  const status = statusSelect(character?.status);
+  const avatar = avatarField(character?.avatar, () => name.value.trim());
+  const links = registryLinks(character, { characters: false });
+  const error = h('p', { class: 'error' });
+  const form = h('form', { class: 'stack', onsubmit: async event => {
+    event.preventDefault();
+    error.textContent = '';
+    try {
+      const { warnings } = await tool('character_save', {
+        ...(character ? { id: character.id } : {}),
+        name: name.value, role: role.value, description: description.value, status: status.value, avatar: avatar.value(), ...links.values(),
+      });
+      modal.close();
+      toast([character ? 'Збережено.' : 'Персонажа додано. Його ботів і канали прив’яжіть у формі ресурсу.', ...(warnings ?? [])].join(' '), 6000);
+      render();
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  } },
+    h('div', { class: 'form-grid' }, field('Ім’я', name), field('Роль', role), field('Стан', status)),
+    field('Хто це', description, 'Характер, історія, як його використовуєте.'),
+    avatar.node,
+    ...links.nodes,
+    h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary' }, character ? 'Зберегти' : 'Додати')),
+    error,
+  );
+  const modal = openModal(character ? `Персонаж: ${character.name}` : 'Новий персонаж', form);
 }
 
 function editAccount(entry) {

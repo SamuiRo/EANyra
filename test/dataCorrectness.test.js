@@ -143,7 +143,7 @@ test('schema migrations repair the legacy database without repeated ALTER sync',
   await sequelize.query('CREATE TABLE accounts_backup AS SELECT * FROM accounts');
 
   const migrator = new SchemaMigrator(sequelize);
-  assert.equal((await migrator.migrate()).length, 20);
+  assert.equal((await migrator.migrate()).length, 21);
   assert.deepEqual(await migrator.migrate(), []);
 
   const tables = await sequelize.getQueryInterface().showAllTables();
@@ -171,7 +171,7 @@ test('schema migrations fully bootstrap a clean database for every model', async
   const models = registerModels(sequelize);
   const migrator = new SchemaMigrator(sequelize);
 
-  assert.equal((await migrator.migrate()).length, 20);
+  assert.equal((await migrator.migrate()).length, 21);
   assert.deepEqual(await migrator.migrate(), []);
 
   const tables = await sequelize.getQueryInterface().showAllTables();
@@ -182,6 +182,7 @@ test('schema migrations fully bootstrap a clean database for every model', async
   assert.ok(tables.includes('channel_stats') && tables.includes('invite_link_stats'));
   assert.ok(tables.includes('draft_revisions'));
   assert.ok(tables.includes('timeline_reads'));
+  assert.ok(['characters', 'resources', 'registry_links'].every(table => tables.includes(table)));
   assert.ok((await sequelize.getQueryInterface().describeTable('posts')).reply_to);
 
   const account = await models.Account.create({ username: 'clean', platform: 'twitter' });

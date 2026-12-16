@@ -703,7 +703,11 @@ The registered MCP API is designed to expose:
   `context_file_save` (persona and project files, validated and synced),
   `account_save`, `account_archive`, `account_persona_set`, `platforms_list`,
   `linkedin_import`, `linkedin_imports_list`, `backup_create`,
-  `drafts_persona_fix`, `sessions_status`, `notify_status`. Secrets, logins,
+  `drafts_persona_fix`, `sessions_status`, `notify_status`;
+- the resource registry: `resources_overview` (everything the author has —
+  accounts, channels, bots, apps, servers, sites — whose it is and what is
+  free), `resource_save`, `character_save`, `avatar_save`,
+  `resource_archive`, `character_archive`. Secrets, logins,
   deleting data and publishing to X/LinkedIn stay with the author; the full
   coverage table is [docs/MCP_COVERAGE.md](docs/MCP_COVERAGE.md).
 

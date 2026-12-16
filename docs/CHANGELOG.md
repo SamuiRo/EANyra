@@ -7,6 +7,47 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.21.0 — 2026-12-16
+
+A registry of everything the author has — and one MCP call that tells an
+agent what can be put to work.
+
+### Added
+
+- **«Ресурси»** (web, under «Акаунти й канали»): accounts, channels, groups,
+  bots, apps, servers, pages, sites on any platform, as cards with an avatar,
+  the platform's mark, the state, what it is for and the author's note in full.
+  Grouped by character, persona, project or platform; filters «Не задіяні»
+  (reserved, spare, idea), «Треба завести», «Архів»; «Чого бракує» lists what
+  is still to create and the platforms a persona has rules for but nothing
+  working on.
+- **Characters**: a personality with a name, role, description and avatar that
+  bots, channels and apps are built around; it may have no platform yet. Not a
+  persona (a persona still groups accounts for content).
+- **Links many to many**: a resource or character belongs to any number of
+  personas, characters and projects; several channels per platform are fine.
+  Platforms and kinds are free slugs (known ones get a label and a mark).
+- Accounts EANyra collects show up in the registry by themselves (from
+  accounts.json, not stored twice); «Додати в реєстр» adds a note, avatar and
+  links to one.
+- MCP: `resources_overview`, `resource_save`, `resource_archive`,
+  `character_save`, `character_archive`, `avatar_save`; the server
+  instructions point agents to `resources_overview` before proposing a new
+  channel or a launch plan. Isolated personas' resources stay hidden from
+  agents unless named.
+- Avatars are a https link or an image saved into the instance media folder
+  (`<MEDIA_DIR>/avatars`), checked by its bytes (png, jpg, webp, gif; 3 MB).
+- **A snapshot before migrations**: a database that already has data is copied
+  (`VACUUM INTO`) to `<data>/pre-migration/` before new migrations run; the
+  last three are kept.
+
+### Safety
+
+- No secrets in the registry: a value that looks like a bot token, API key or
+  `password: …` is refused. Nothing is deleted, only archived.
+- The migration only adds tables (`characters`, `resources`,
+  `registry_links`).
+
 ## 5.20.0 — 2026-12-16
 
 The web UI is easier to find your way in: a sidebar with grouped sections

@@ -36,6 +36,7 @@ Each `<symbol id>` is the name the app uses; its comment names the Lucide icon.
 | check | circle-check | Нічого термінового |
 | clock | clock | Час публікувати |
 | file | file-text | Чернетки чекають рішення |
+| grid | layout-grid | Ресурси |
 | menu | menu | (reserved) |
 
 ## Adding one

@@ -26,6 +26,24 @@
   --fs-h2: 20px;
   --fs-h1: 26px;
   --sidebar: 248px;
+  /* Platform marks: the platform's own colour, white sign on it (both themes). */
+  --pf-twitter: #111418;
+  --pf-linkedin: #0a66c2;
+  --pf-telegram: #229ed9;
+  --pf-threads: #111418;
+  --pf-discord: #5865f2;
+  --pf-github: #24292f;
+  --pf-instagram: #c13584;
+  --pf-tiktok: #111418;
+  --pf-youtube: #e62117;
+  --pf-reddit: #ff4500;
+  --pf-steam: #1b2838;
+  --pf-twitch: #9146ff;
+  --pf-facebook: #1877f2;
+  --pf-web: #4b5563;
+  --on-brand: #ffffff;
+  --avatar: 48px;
+  --avatar-lg: 72px;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
   color-scheme: light;
 }
@@ -283,3 +301,63 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
 .media-file .mono { overflow-wrap: anywhere; }
 .media-warning { color: var(--warn); font-size: var(--fs-xs); }
 .media-thumb { display: block; max-height: 180px; max-width: min(100%, 240px); border-radius: 6px; background: var(--inset); }
+
+/* ── Resource registry ────────────────────────────────────────────────────── */
+.stack.tight { gap: 4px; }
+.stack.tight > h1, .stack.tight > h2, .stack.tight > h3, .stack.tight > p { margin: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.plain-list { margin: 0; padding-left: 20px; }
+.check-list { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; border-radius: 8px; background: var(--inset); padding: 3px; gap: 2px; }
+.segmented button { border: 0; background: transparent; box-shadow: none; padding: 6px 12px; font-size: var(--fs-sm); }
+.segmented button.active { background: var(--surface); color: var(--text); font-weight: 600; }
+.chips { gap: 6px; }
+.chip { font-size: var(--fs-xs); color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 2px 10px; }
+
+/* A group is a panel by its fill; each resource in it is a tile. */
+.resource-group, .resource-group > *, .resource-card > * { min-width: 0; }
+.resource-group { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; }
+.resource-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-items: start; }
+.resource-card { background: var(--inset); border-radius: 8px; padding: 14px 16px; }
+.resource-card .preserve { max-height: none; }
+.resource-card button:not(.primary) { background: var(--surface); }
+.resource-top { display: flex; gap: 12px; align-items: flex-start; }
+.resource-top h3 { margin: 0; overflow-wrap: anywhere; }
+.resource-top > .badge, .character-head .badge { white-space: nowrap; flex: none; }
+.character-head { display: flex; gap: 16px; align-items: flex-start; }
+.character-head h2 { margin: 0; }
+
+.avatar-wrap { position: relative; flex: none; }
+.avatar { width: var(--avatar); height: var(--avatar); border-radius: 50%; object-fit: cover; display: block; flex: none; background: var(--surface-2); }
+.avatar.large { width: var(--avatar-lg); height: var(--avatar-lg); }
+.avatar.initials { display: grid; place-items: center; font-weight: 700; color: var(--accent); background: var(--info-bg); font-size: var(--fs-md); }
+.avatar.large.initials { font-size: var(--fs-h2); }
+.avatar-wrap .platform-mark { position: absolute; right: -4px; bottom: -4px; outline: 2px solid var(--inset); }
+
+.platform-mark {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px;
+  border-radius: 6px; color: var(--on-brand); background: var(--pf-web);
+  font-size: var(--fs-xs); font-weight: 700; line-height: 1; letter-spacing: 0;
+}
+h2 .platform-mark { min-width: 28px; height: 28px; font-size: var(--fs-sm); }
+.pf-twitter { background: var(--pf-twitter); }
+.pf-linkedin { background: var(--pf-linkedin); }
+.pf-telegram { background: var(--pf-telegram); }
+.pf-threads { background: var(--pf-threads); }
+.pf-discord { background: var(--pf-discord); }
+.pf-github { background: var(--pf-github); }
+.pf-instagram { background: var(--pf-instagram); }
+.pf-tiktok { background: var(--pf-tiktok); }
+.pf-youtube { background: var(--pf-youtube); }
+.pf-reddit { background: var(--pf-reddit); }
+.pf-steam { background: var(--pf-steam); }
+.pf-twitch { background: var(--pf-twitch); }
+.pf-facebook { background: var(--pf-facebook); }
+.pf-website, .pf-domain, .pf-other, .pf-custom { background: var(--pf-web); }
+
+@media (max-width: 760px) {
+  .character-head { flex-direction: column; }
+  .resource-group { padding: 14px; }
+}
+

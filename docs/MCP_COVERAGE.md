@@ -32,6 +32,10 @@ Exceptions by rule (they stay with the author):
 | Account login (`session`, `bot`) and Telegram publishing (`publish_enabled`, `publish_transport`) | ✓ | file | ✗ exception | Logins and publishing |
 | **Archive / restore an account** | ✓ | file | **`account_archive`** | 5.19.0. Nothing is deleted |
 | **Account → persona** | ✓ | file | **`account_persona_set`** | 5.19.0 |
+| **Resource registry: what the author has, whose it is, what is free** | ✓ «Ресурси» | — | **`resources_overview`** | 5.21.0. Accounts, channels, bots, apps, servers, sites on any platform; characters; by persona / character / project / platform; unused, needed, missing |
+| **Registry: add or change resources and characters, links (many to many)** | ✓ | — | **`resource_save`, `character_save`** | 5.21.0. Free platform and kind slugs; values that look like tokens are refused |
+| **Registry: avatars** | ✓ upload | — | **`avatar_save`** | 5.21.0. From a local file or base64, into the media folder |
+| **Registry: archive / restore** | ✓ | — | **`resource_archive`, `character_archive`** | 5.21.0. Nothing is deleted |
 | Drafts: create, edit, list, versions, carousel, media plan | ✓ | — | `draft_create`, `draft_update`, `draft_get`, `drafts_list`, `draft_make_carousel` | |
 | Draft review (approve, needs changes, reject) | ✓ | — | ✗ exception | The author reviews; an agent never approves its own drafts |
 | Mark a draft published | ✓ | — | `draft_mark_published` | Only after the author confirms |

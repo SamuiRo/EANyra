@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { DataTypes, QueryTypes } from 'sequelize';
 import { migrateAccountIdentity } from './migrateAccountIdentity.js';
 
@@ -377,7 +379,60 @@ const migrations = [
       }
     },
   },
+  {
+    name: '20261218_resource_registry',
+    async up({ queryInterface, transaction }) {
+      // The registry of everything the author has: accounts, channels, bots,
+      // apps, servers, sites… on any platform (collected or not), and the
+      // characters (bots and channels with a personality) they belong to.
+      // Platform and kind are free slugs, so new ones need no code change.
+      // Avatars are a URL or a file in the media folder, never in the repo.
+      const text = { type: DataTypes.TEXT, allowNull: true };
+      const stamps = {
+        is_archived: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+        created_at:  { type: DataTypes.DATE, allowNull: false },
+        updated_at:  { type: DataTypes.DATE, allowNull: false },
+      };
+      await createTableIfMissing(queryInterface, 'characters', {
+        id:          primaryKey(),
+        name:        { type: DataTypes.STRING(120), allowNull: false },
+        role:        { type: DataTypes.STRING(200), allowNull: true },
+        description: text,
+        avatar:      text,
+        status:      { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'active' },
+        ...stamps,
+      }, transaction);
+      await createTableIfMissing(queryInterface, 'resources', {
+        id:          primaryKey(),
+        platform:    { type: DataTypes.STRING(32), allowNull: false },
+        kind:        { type: DataTypes.STRING(32), allowNull: false },
+        name:        { type: DataTypes.STRING(200), allowNull: false },
+        handle:      { type: DataTypes.STRING(200), allowNull: true },
+        url:         text,
+        avatar:      text,
+        status:      { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'active' },
+        purpose:     { type: DataTypes.STRING(300), allowNull: true },
+        note:        text,
+        // "platform/username" of the accounts.json entry EANyra collects, if any.
+        account_key: { type: DataTypes.STRING(200), allowNull: true, unique: true },
+        ...stamps,
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'resources', 'resources_platform', ['platform', 'kind'], transaction);
+      // Many to many, no rules: a resource or character belongs to any number
+      // of personas (slug), characters (id) and projects (slug).
+      await createTableIfMissing(queryInterface, 'registry_links', {
+        subject_type: { type: DataTypes.STRING(16), allowNull: false, primaryKey: true },
+        subject_id:   { type: DataTypes.INTEGER, allowNull: false, primaryKey: true },
+        owner_type:   { type: DataTypes.STRING(16), allowNull: false, primaryKey: true },
+        owner_id:     { type: DataTypes.STRING(80), allowNull: false, primaryKey: true },
+      }, transaction);
+      await addIndexIfMissing(queryInterface, 'registry_links', 'registry_links_owner', ['owner_type', 'owner_id'], transaction);
+    },
+  },
 ];
+
+/** How many pre-migration snapshots of the database are kept. */
+const KEEP_SNAPSHOTS = 3;
 
 export class SchemaMigrator {
   /** @param {import('sequelize').Sequelize} sequelize */
@@ -390,6 +445,9 @@ export class SchemaMigrator {
     await this.#ensureMigrationTable();
     const applied = await this.#appliedMigrationNames();
     const completed = [];
+    const pending = migrations.filter(migration => !applied.has(migration.name));
+    // A database that already holds data gets a snapshot before it changes.
+    if (pending.length && applied.size) await this.#snapshot(pending[0].name);
 
     for (const migration of migrations) {
       if (applied.has(migration.name)) continue;
@@ -415,6 +473,22 @@ export class SchemaMigrator {
       completed.push(migration.name);
     }
     return completed;
+  }
+
+  /**
+   * A consistent copy of a file database (VACUUM INTO) in <db folder>/pre-migration/,
+   * named after the first pending migration; the last few are kept.
+   */
+  async #snapshot(firstPending) {
+    const storage = this.sequelize.options?.storage;
+    if (this.sequelize.getDialect() !== 'sqlite' || !storage || storage === ':memory:') return;
+    const dir = path.join(path.dirname(path.resolve(storage)), 'pre-migration');
+    await fs.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const file = path.join(dir, `${path.parse(storage).name}-${stamp}-before-${firstPending}.sqlite`);
+    await this.sequelize.query(`VACUUM INTO '${file.replaceAll("'", "''")}'`);
+    const snapshots = (await fs.readdir(dir)).filter(name => name.endsWith('.sqlite')).sort();
+    for (const old of snapshots.slice(0, -KEEP_SNAPSHOTS)) await fs.rm(path.join(dir, old), { force: true });
   }
 
   async #ensureMigrationTable() {
