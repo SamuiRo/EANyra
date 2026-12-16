@@ -22,6 +22,23 @@ function h(tag, props = {}, ...children) {
   return node;
 }
 
+/** An icon from /icons.svg (stroke and size come from .icon in style.css). */
+function icon(name, label = null) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'icon');
+  if (label) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  } else {
+    svg.setAttribute('aria-hidden', 'true');
+  }
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', `/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
 const badge = (text, kind = text) => h('span', { class: `badge ${String(kind).toLowerCase()}` }, text);
 const card = (...children) => h('section', { class: 'card stack' }, ...children);
 const empty = text => h('div', { class: 'empty' }, text);
@@ -38,6 +55,34 @@ function age(hours) {
   if (hours < 1) return 'щойно';
   if (hours < 48) return `${Math.round(hours)} год тому`;
   return `${Math.round(hours / 24)} дн тому`;
+}
+
+/** Days without a post, as a person says it: 288 дн, 4 р. 9 міс. */
+function daysText(days) {
+  if (days === null || days === undefined) return '—';
+  const whole = Math.floor(days);
+  if (whole < 1) return 'менше доби';
+  if (whole < 365) return `${whole} дн`;
+  const years = Math.floor(whole / 365);
+  const months = Math.floor((whole % 365) / 30.4);
+  return months ? `${years} р. ${months} міс` : `${years} р.`;
+}
+
+/** Ukrainian plural: 1 чернетка, 2 чернетки, 5 чернеток. */
+function plural(n, one, few, many) {
+  const last = n % 10;
+  const tens = n % 100;
+  if (last === 1 && tens !== 11) return one;
+  if (last >= 2 && last <= 4 && (tens < 12 || tens > 14)) return few;
+  return many;
+}
+
+/** One thing to do on the overview: what, why, and the button that does it. */
+function todoRow(name, title, detail, action) {
+  return h('div', { class: 'todo-row' },
+    icon(name),
+    h('div', { class: 'todo-text' }, h('strong', {}, title), detail ? h('div', { class: 'muted' }, detail) : null),
+    action);
 }
 
 const fmt = n => (n === null || n === undefined ? '—' : Number(n).toLocaleString('uk-UA'));
@@ -78,6 +123,28 @@ let refreshTimer = null;
 // The #N of a draft or post opened by link: #drafts/9, #posts/42.
 let routeId = null;
 const ROUTE_VIEW = { drafts: 'content', posts: 'posts' };
+
+/**
+ * The sidebar: sections in groups. [view, label, icon]; a group without a
+ * label is a single top-level section.
+ */
+const NAV = [
+  { items: [['overview', 'Огляд', 'home']] },
+  { label: 'Контент', items: [['content', 'План і чернетки', 'pen'], ['signals', 'Сигнали', 'bulb'], ['posts', 'Архів постів', 'archive']] },
+  { items: [['analytics', 'Аналітика', 'chart']] },
+  { label: 'Акаунти й канали', items: [['accounts', 'Акаунти', 'users'], ['telegram-posts', 'Публікації в Telegram', 'send']] },
+  { items: [['personas', 'Персони', 'persona']] },
+  { label: 'Система', items: [['jobs', 'Задачі збору', 'refresh'], ['settings', 'Налаштування', 'sliders']] },
+];
+// Addresses of earlier versions (bookmarks) → their section now.
+const OLD_ROUTES = { context: 'personas', telegram: 'telegram-posts' };
+
+function renderNav() {
+  $('#tabs').replaceChildren(...NAV.map(group => h('div', { class: 'nav-group' },
+    group.label && h('div', { class: 'nav-label' }, group.label),
+    group.items.map(([view, label, name]) => h('button', { class: 'nav-item', dataset: { view } }, icon(name), h('span', {}, label))))));
+  $('#logout').prepend(icon('logout'));
+}
 
 function toast(message, ms = 4000) {
   const node = $('#toast');
@@ -163,7 +230,8 @@ function setRoute(route, id = null) {
 }
 
 async function navigate(route) {
-  const [name, arg] = String(route).split('/');
+  const [given, arg] = String(route).split('/');
+  const name = OLD_ROUTES[given] ?? given;
   const id = arg === undefined ? null : parseNumber(arg);
   let view = ROUTE_VIEW[name] ?? name;
   if (!VIEWS[view]) view = 'overview';
@@ -171,7 +239,11 @@ async function navigate(route) {
   setRoute(id && ROUTE_VIEW[name] ? name : view, ROUTE_VIEW[name] ? id : null);
   for (const button of document.querySelectorAll('#tabs button')) {
     button.classList.toggle('active', button.dataset.view === view);
+    if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   }
+  document.body.classList.remove('menu-open');
+  $('#menu-toggle').setAttribute('aria-expanded', 'false');
   clearInterval(refreshTimer);
   await render();
 }
@@ -204,7 +276,7 @@ function alertsCard(alerts) {
       alerts.configured ? h('button', { class: 'small', onclick: test }, 'Надіслати тест') : null),
     h('div', { class: 'row' }, channel('Telegram', alerts.telegram), channel('Discord', alerts.discord)),
     alerts.error && h('p', { class: 'error' }, alerts.error),
-    !alerts.configured && h('p', { class: 'muted' }, 'Налаштуйте Telegram-бота або Discord-вебхук на вкладці «Налаштування».'),
+    !alerts.configured && h('p', { class: 'muted' }, 'Налаштуйте Telegram-бота або Discord-вебхук у розділі «Налаштування».'),
     alerts.problems.length
       ? h('div', { class: 'stack' }, h('div', { class: 'muted' }, 'Зараз виявлено (повідомлення надсилаються після кожного збору, без повторів частіше ніж раз на добу):'),
         alerts.problems.map(text => h('div', { class: 'preserve' }, text)))
@@ -278,23 +350,57 @@ const VIEWS = {
     ]);
     autoRefresh(Boolean(status.active_job));
 
-    const platforms = Object.entries(status.platforms).map(([id, p]) => card(
-      h('div', { class: 'row between' }, h('h3', {}, p.display_name), badge(p.error ? 'помилки' : p.stale + p.never ? 'увага' : 'ok', p.error ? 'error' : p.stale + p.never ? 'stale' : 'ok')),
-      h('div', { class: 'muted' }, `${p.accounts} акаунт(ів) · ok ${p.ok} · застаріло ${p.stale + p.never} · помилки ${p.error}`),
-      h('div', {}, `Найсвіжіші дані: ${age(p.freshest_age_hours)}`),
-      h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => startScrape({ platform: id }, p.display_name) }, 'Зібрати')),
+    const planItems = plan ? plan.personas.flatMap(group => group.accounts.map(item => ({ ...item, persona: group.persona }))) : [];
+    const staleData = planItems.some(item => item.data_warning);
+    const toDo = [];
+    // Drafts the author has to decide on come first: they are ready to go out.
+    const waiting = planItems.reduce((sum, item) => sum + (item.drafts_waiting ?? 0), 0);
+    if (waiting) {
+      toDo.push(todoRow('file', `${waiting} ${plural(waiting, 'чернетка чекає', 'чернетки чекають', 'чернеток чекають')} вашого рішення`,
+        'Схваліть, поправте або відхиліть, щоб пости вийшли за планом.',
+        h('button', { class: 'primary', onclick: () => navigate('content') }, 'Переглянути')));
+    }
+    for (const item of planItems.filter(entry => ['overdue', 'due'].includes(entry.status))) {
+      const since = item.days_since_last_post === null ? 'ще не публікував' : `${daysText(item.days_since_last_post)} без поста`;
+      toDo.push(todoRow(item.status === 'overdue' ? 'alert' : 'clock',
+        h('span', {}, h('span', { class: 'mono' }, item.account), ` — ${since}`),
+        [badge(PLAN[item.status], PLAN_KIND[item.status]), item.target ? ` Ціль: ${item.target.text}.` : ''],
+        item.drafts_waiting
+          ? h('button', { onclick: () => navigate('content') }, `${item.drafts_waiting} ${plural(item.drafts_waiting, 'чернетка', 'чернетки', 'чернеток')}`)
+          : h('button', { onclick: () => copyText(aiRequest(item.persona, item), 'Запит для ШІ скопійовано') }, 'Запит для ШІ')));
+    }
+    const collectNow = staleData || status.data_age_hours === null || status.data_age_hours > 36;
+    if (collectNow) {
+      toDo.push(todoRow('refresh', status.data_age_hours === null ? 'Зберіть дані' : 'Дані застарілі',
+        status.data_age_hours === null
+          ? 'Збору ще не було: план і статистика порожні, доки його не буде.'
+          : `Останній успішний збір: ${age(status.data_age_hours)}. Пости, що вийшли після нього, у плані ще не враховані.`,
+        h('button', { disabled: Boolean(status.active_job), onclick: () => startScrape({}, 'усі акаунти') }, status.active_job ? 'Збір триває…' : 'Зібрати все')));
+    }
+    const failing = status.accounts_needing_attention.filter(a => a.state === 'error');
+    if (failing.length) {
+      toDo.push(todoRow('alert', `Збір не вдався: ${failing.length} ${plural(failing.length, 'акаунт', 'акаунти', 'акаунтів')}`,
+        failing.map(a => `${a.platform}/${a.username}`).join(', '),
+        h('a', { class: 'linkbutton', href: '#overview-attention' }, 'Деталі')));
+    }
+
+    const platforms = Object.entries(status.platforms).map(([id, p]) => h('div', { class: 'platform-line' },
+      h('strong', {}, p.display_name),
+      badge(p.error ? 'помилки' : p.stale + p.never ? 'застаріло' : 'ok', p.error ? 'error' : p.stale + p.never ? 'stale' : 'ok'),
+      h('span', { class: 'muted' }, `${p.accounts} ${plural(p.accounts, 'акаунт', 'акаунти', 'акаунтів')} · дані ${age(p.freshest_age_hours)}`),
+      h('button', { class: 'small ghost', onclick: () => startScrape({ platform: id }, p.display_name) }, 'Зібрати'),
     ));
 
     const attention = status.accounts_needing_attention.length
-      ? h('div', { class: 'table-wrap' }, h('table', {},
+      ? card(h('h2', { id: 'overview-attention' }, 'Акаунти, які потребують уваги'), h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Акаунт'), h('th', {}, 'Стан'), h('th', {}, 'Дані'), h('th', {}, 'Остання помилка'))),
         h('tbody', {}, status.accounts_needing_attention.map(a => h('tr', {},
           h('td', {}, `${a.platform}/${a.username}`),
           h('td', {}, badge(STATE[a.state] ?? a.state, a.state)),
           h('td', {}, age(a.age_hours)),
           h('td', { class: 'preserve' }, a.last_error ?? '—'),
-        )))))
-      : empty('Усі акаунти зібрані вчасно.');
+        ))))))
+      : null;
 
     const runs = h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Початок'), h('th', {}, 'Стан'), h('th', {}, 'Акаунти'), h('th', {}, 'Нові пости'), h('th', {}, 'Нові сигнали'), h('th', {}, 'Тривалість'))),
@@ -306,38 +412,30 @@ const VIEWS = {
 
     return [
       session?.mode === 'token' ? vaultSetupCard() : null,
+      h('section', { class: 'card stack todo' },
+        h('h1', {}, 'Що зробити зараз'),
+        toDo.length ? h('div', { class: 'todo-list' }, toDo)
+          : h('div', { class: 'todo-done' }, icon('check'), h('span', {}, 'Нічого термінового: чернетки розібрані, акаунти публікуються за планом, збір свіжий.'))),
       card(
         h('div', { class: 'row between' },
           h('div', { class: 'row' }, h('h2', {}, 'Стан збору'), badge(HEALTH[status.health] ?? status.health, status.health)),
-          h('button', { class: 'primary', disabled: Boolean(status.active_job), onclick: () => startScrape({}, 'усі акаунти') },
+          // The same button is already in «Що зробити зараз» when data are stale.
+          collectNow ? null : h('button', { disabled: Boolean(status.active_job), onclick: () => startScrape({}, 'усі акаунти') },
             status.active_job ? 'Збір триває…' : 'Зібрати все')),
-        h('div', { class: 'grid' },
-          h('div', {}, h('div', { class: 'muted' }, 'Останній успішний збір'), h('div', { class: 'stat' }, age(status.data_age_hours))),
-          h('div', {}, h('div', { class: 'muted' }, 'Акаунтів з проблемами'), h('div', { class: 'stat' }, status.accounts_needing_attention.length)),
-          status.active_job && h('div', {}, h('div', { class: 'muted' }, 'Активна задача'), h('div', {}, badge(status.active_job.status), ' ', status.active_job.source)),
-        ),
+        h('p', { class: 'muted' }, `Останній успішний збір: ${age(status.data_age_hours)}`,
+          status.active_job ? [' · зараз триває (', status.active_job.source, ')'] : ''),
+        platforms.length ? h('div', { class: 'platform-lines' }, platforms) : empty('Немає активних акаунтів. Додайте їх у розділі «Акаунти».'),
       ),
-      h('div', { class: 'grid' }, platforms.length ? platforms : card(empty('Немає активних акаунтів. Додайте їх на вкладці «Акаунти».'))),
-      plan && card(
-        h('div', { class: 'row between' }, h('h2', {}, 'Час публікувати'), h('button', { class: 'small', onclick: () => navigate('content') }, 'До контенту')),
-        plan.due_now.length ? h('div', { class: 'plan-due' }, plan.due_now.map(item => h('div', { class: 'row' },
-          badge(PLAN[item.status], PLAN_KIND[item.status]), h('span', { class: 'mono' }, item.account),
-          h('span', { class: 'muted' }, item.days_since_last_post === null ? 'ще не публікував' : `${item.days_since_last_post} дн без поста`),
-          item.drafts_waiting ? badge(`${item.drafts_waiting} чернетка чекає`, 'running') : null,
-        ))) : empty('Усі акаунти публікуються за планом.'),
-      ),
-      card(h('h2', {}, 'Потребують уваги'), attention),
+      attention,
       alerts && alertsCard(alerts),
-      card(h('h2', {}, 'Останні прогони'), h('p', { class: 'muted' }, 'Натисніть рядок, щоб побачити результат по кожному акаунту.'), runs),
-      h('div', { id: 'run-detail' }),
+      card(h('details', {},
+        h('summary', {}, `Останні прогони збору (${status.recent_runs.length})`),
+        h('p', { class: 'muted' }, 'Натисніть рядок, щоб побачити результат по кожному акаунту.'), runs, h('div', { id: 'run-detail' }))),
     ];
   },
 
   async content() {
-    const [plan, personas, perf, linkedin] = await Promise.all([
-      tool('content_plan_get'), tool('personas_list'), tool('content_performance_get', { days: 90 }).catch(() => null),
-      tool('linkedin_profile_stats', { days: 365 }).catch(() => null),
-    ]);
+    const [plan, personas] = await Promise.all([tool('content_plan_get'), tool('personas_list')]);
     const state = VIEWS.content.state ??= { show: 'active', persona: '', platform: '' };
     const list = h('div', { class: 'stack' }, empty('Завантаження…'));
 
@@ -371,7 +469,7 @@ const VIEWS = {
       h('td', {}, group.persona?.name ?? h('span', { class: 'muted' }, 'без персони')),
       h('td', { class: 'mono' }, item.account),
       h('td', {}, item.target ? item.target.text : h('span', { class: 'muted' }, 'не задано')),
-      h('td', {}, item.last_post_at ? `${when(item.last_post_at)} (${item.days_since_last_post} дн)` : 'ще не було'),
+      h('td', {}, item.last_post_at ? `${when(item.last_post_at)} (${daysText(item.days_since_last_post)})` : 'ще не було'),
       h('td', {}, badge(PLAN[item.status] ?? item.status, PLAN_KIND[item.status]), item.data_warning ? h('div', { class: 'muted' }, 'дані застарілі') : null),
       h('td', {}, `${item.posts_last_7_days} / ${item.posts_last_30_days}`),
       h('td', {}, item.drafts_waiting ? badge(`${item.drafts_waiting} чекає`, 'running') : '—'),
@@ -397,9 +495,17 @@ const VIEWS = {
       ),
       newDraftForm(personas),
       card(h('div', { class: 'row between' }, h('h2', {}, 'Чернетки'), h('div', { class: 'row' }, filters, jump)), list),
-      perf && performanceCard(perf),
-      linkedinProfileCard(linkedin, plan),
     ];
+  },
+
+  /** Numbers: what worked among published drafts, profile numbers entered by hand. */
+  async analytics() {
+    const [plan, perf, linkedin] = await Promise.all([
+      tool('content_plan_get'), tool('content_performance_get', { days: 90 }).catch(() => null),
+      tool('linkedin_profile_stats', { days: 365 }).catch(() => null),
+    ]);
+    const parts = [perf && performanceCard(perf), linkedinProfileCard(linkedin, plan)].filter(Boolean);
+    return parts.length ? parts : card(h('h2', {}, 'Аналітика'), empty('Цифр ще немає: вони з’являться після перших опублікованих чернеток і внесених показників профілю.'));
   },
 
   async accounts() {
@@ -464,7 +570,7 @@ const VIEWS = {
           h('div', { class: 'row' },
             badge(sessions.encrypted ? (sessions.unlocked ? 'сховище відкрите' : 'сховище закрите') : 'без шифрування', sessions.encrypted ? (sessions.unlocked ? 'ok' : 'stale') : 'error'),
             h('button', { class: 'primary small', onclick: newSession, disabled: !sessions.encrypted }, 'Нова сесія'))),
-        !sessions.encrypted && h('p', { class: 'error' }, 'Логіни зберігаються лише в зашифрованому сховищі: створіть його на вкладці «Огляд».'),
+        !sessions.encrypted && h('p', { class: 'error' }, 'Логіни зберігаються лише в зашифрованому сховищі: створіть його на «Огляді».'),
         h('p', { class: 'muted' }, 'Значення секретів ніколи не показуються — їх можна лише задати або видалити.'),
         sessionRows.length ? h('div', { class: 'table-wrap' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th', {}, 'Сесія'), h('th', {}, 'Стан'), h('th', {}, 'Акаунти'), h('th', {}, ''))),
@@ -476,21 +582,21 @@ const VIEWS = {
       card(
         h('div', { class: 'row between' }, h('h2', {}, `Персони (${personas.count})`),
           h('button', { class: 'small', onclick: syncContext }, 'Синхронізувати контекст')),
-        h('p', { class: 'muted' }, 'Кожна персона має власний голос, біо й правила платформ — редагуються на вкладці «Контекст». Акаунт додається до персони в його редакторі («Редагувати» → «Персона»). Після ручних змін у файлах натисніть «Синхронізувати контекст».'),
+        h('p', { class: 'muted' }, 'Кожна персона має власний голос, біо й правила платформ — редагуються в розділі «Персони». Акаунт додається до персони в його редакторі («Редагувати» → «Персона»). Після ручних змін у файлах натисніть «Синхронізувати контекст».'),
         personas.personas.length ? h('div', { class: 'grid' }, personas.personas.map(p => h('div', { class: 'card stack' },
           h('h3', {}, p.name), personaFacts(p), p.description && h('p', { class: 'muted preserve' }, p.description),
           h('div', { class: 'mono' }, p.accounts.join(', ')),
-        ))) : empty('Персон ще немає — створіть їх на вкладці «Контекст».'),
+        ))) : empty('Персон ще немає — створіть їх у розділі «Персони».'),
       ),
     ];
   },
 
-  async context() {
+  async personas() {
     const [files, synced] = await Promise.all([
       api('/api/context/files'), tool('personas_list').catch(() => ({ personas: [] })),
     ]);
     const personaOf = rel => synced.personas.find(p => `personas/${p.slug}.yaml` === rel);
-    const state = VIEWS.context.state ??= { path: null, original: null, content: null, dirty: false };
+    const state = VIEWS.personas.state ??= { path: null, original: null, content: null, dirty: false };
     if (!files.some(file => file.path === state.path)) {
       state.path = (files.find(file => file.path.startsWith('personas/')) ?? files[0])?.path ?? null;
     }
@@ -730,8 +836,8 @@ const VIEWS = {
         h('button', { class: 'primary', onclick: act(async () => {
           if (!liFile.files[0]) throw new Error('Виберіть файл Shares.csv.');
           return post('/api/settings/linkedin/upload', { account: liAccount.value, content: await liFile.files[0].text() });
-        }, r => `Збережено як ${r.saved}; імпорт запущено (вкладка «Задачі»).`) }, 'Завантажити й імпортувати'))
-        : empty('Немає акаунтів LinkedIn — додайте у вкладці «Акаунти».'),
+        }, r => `Збережено як ${r.saved}; імпорт запущено (розділ «Задачі збору»).`) }, 'Завантажити й імпортувати'))
+        : empty('Немає акаунтів LinkedIn — додайте у розділі «Акаунти».'),
       s.linkedin.history.length ? h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Коли'), h('th', {}, 'Акаунт'), h('th', {}, 'Файл'), h('th', {}, 'Стан'), h('th', {}, 'Рядків / нових'))),
         h('tbody', {}, s.linkedin.history.map(row => h('tr', {},
@@ -769,7 +875,7 @@ const VIEWS = {
     const v = s.vault;
     const vaultCard = card(
       h('h2', {}, 'Сховище й доступ'),
-      !v.encrypted ? h('p', { class: 'error' }, 'Сховища ще немає: створіть його на вкладці «Огляд».') : [
+      !v.encrypted ? h('p', { class: 'error' }, 'Сховища ще немає: створіть його на «Огляді».') : [
         h('div', { class: 'row between' },
           h('span', {}, 'Запам’ятати на цьому ПК (MCP і розклад без пароля): ', badge(v.remembered ? 'так' : 'ні', v.remembered ? 'ok' : 'skipped')),
           v.dpapi && h('button', { class: 'small', onclick: act(() => post(v.remembered ? '/api/settings/vault/forget' : '/api/settings/vault/remember'), v.remembered ? 'Забуто.' : 'Запам’ятовано (Windows DPAPI).') }, v.remembered ? 'Забути' : 'Запам’ятати')),
@@ -836,7 +942,7 @@ const VIEWS = {
     )];
   },
 
-  async telegram() {
+  async 'telegram-posts'() {
     const [targets, drafts] = await Promise.all([tool('telegram_publish_targets'), api('/api/telegram/drafts')]);
     const form = composeForm(targets);
     const list = drafts.length ? h('div', { class: 'stack' }, drafts.map(renderDraft)) : empty('Чернеток ще немає. Їх готує ШІ через MCP або ця форма.');
@@ -1145,7 +1251,7 @@ function editAccount(entry) {
     field('Платформа', platform),
     field('Акаунт', username, hint),
     field('Назва для себе', display),
-    field('Персона', persona, 'Чиїм голосом ШІ пише для цього акаунта. Нову персону створіть на вкладці «Контекст».'),
+    field('Персона', persona, 'Чиїм голосом ШІ пише для цього акаунта. Нову персону створіть у розділі «Персони».'),
     h('label', { class: 'row' }, active, 'Активний (збирати)'),
     extra, lists,
     h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary' }, editing ? 'Зберегти' : 'Додати')),
@@ -1382,7 +1488,7 @@ function vaultSetupCard() {
       try {
         const result = await api('/api/setup/vault', { method: 'POST', body: { password: password.value, repeat: repeat.value, remember: remember.checked } });
         session = { ...session, mode: 'vault' };
-        toast(`Сховище створено${result.imported.length ? `; з .env імпортовано: ${result.imported.join(', ')}` : ''}. Тепер додайте акаунти й логіни у вкладці «Акаунти».`, 10000);
+        toast(`Сховище створено${result.imported.length ? `; з .env імпортовано: ${result.imported.join(', ')}` : ''}. Тепер додайте акаунти й логіни у розділі «Акаунти».`, 10000);
         render();
       } catch (error) {
         toast(error.message, 8000);
@@ -2309,9 +2415,15 @@ $('#logout').addEventListener('click', async () => {
   showLogin();
 });
 
+renderNav();
 $('#tabs').addEventListener('click', event => {
   const view = event.target.closest('button')?.dataset.view;
   if (view) navigate(view);
+});
+// Narrow screens: the sections fold under one button.
+$('#menu-toggle').addEventListener('click', () => {
+  const open = document.body.classList.toggle('menu-open');
+  $('#menu-toggle').setAttribute('aria-expanded', String(open));
 });
 window.addEventListener('hashchange', () => navigate(location.hash.slice(1)));
 

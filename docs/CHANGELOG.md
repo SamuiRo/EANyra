@@ -7,6 +7,36 @@ change (fixes, docs, internals); **minor** = new capability, existing setups
 keep working; **major** = an existing setup, configuration or integration may
 need action. History before 2.0.0 lives only in commit messages (`v1.x.y …`).
 
+## 5.20.0 — 2026-12-16
+
+The web UI is easier to find your way in: a sidebar with grouped sections
+instead of nine tabs in a row, icons, and an overview that starts with what to
+do now.
+
+### Changed
+
+- **Navigation:** a sidebar with groups — Огляд · Контент (план і чернетки,
+  сигнали, архів постів) · Аналітика · Акаунти й канали (акаунти, публікації в
+  Telegram) · Персони · Система (задачі збору, налаштування). No separate
+  Telegram tab. On narrow screens the sections fold under «Меню».
+- **Addresses:** `#context` is now `#personas`, `#telegram` is
+  `#telegram-posts`, the new `#analytics` holds «Що працює» and the LinkedIn
+  profile numbers (moved out of «Контент»). Old bookmarks open the new section.
+- **Overview:** «Що зробити зараз» comes first — drafts waiting for the
+  author, accounts due or overdue (with their drafts or a request for the AI),
+  stale collection, failed accounts — each with the button that does it. The
+  collection state is one compact card; recent runs fold away.
+- **Readability:** body text 15px, one type scale in tokens (`--fs-*`) instead
+  of size literals, stronger contrast of secondary text in light and dark.
+- **Days without a post** are whole days, and years and months for long gaps
+  (`4 р. 9 міс` instead of `1732.2 дн`).
+
+### Added
+
+- `icons.svg`: the interface icons, served by the app (`/icons.svg`), drawn
+  for EANyra, ISC like the project (`src/web/public/ICONS.md`). Nothing loads
+  from a CDN.
+
 ## 5.19.0 — 2026-12-16
 
 Agents reach the instance's administration over MCP: persona and project

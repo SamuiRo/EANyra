@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
@@ -47,6 +48,29 @@ test('static UI is served with a strict security policy', async t => {
   assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
   assert.equal((await request('/../secrets.vault', { raw: true })).status, 404);
   assert.equal((await request('/app.js', { raw: true })).headers.get('content-type'), 'text/javascript; charset=utf-8');
+});
+
+test('icons are served from the app itself, every icon the UI names exists, nothing loads from the internet', async t => {
+  const { request } = await start(t);
+  const sprite = await request('/icons.svg', { raw: true });
+  assert.equal(sprite.status, 200);
+  assert.equal(sprite.headers.get('content-type'), 'image/svg+xml');
+  const symbols = new Set([...(await sprite.text()).matchAll(/<symbol id="([a-z-]+)"/g)].map(match => match[1]));
+  const publicDir = new URL('../src/web/public/', import.meta.url);
+  const app = await fs.readFile(new URL('app.js', publicDir), 'utf8');
+  const used = new Set([
+    ...[...app.matchAll(/icon\('([a-z-]+)'/g)].map(match => match[1]),
+    // The sidebar: [view, label, icon] in NAV.
+    ...[...app.slice(app.indexOf('const NAV = ['), app.indexOf('];', app.indexOf('const NAV = ['))).matchAll(/\['[a-z-]+', '[^']+', '([a-z-]+)'\]/g)].map(match => match[1]),
+  ]);
+  assert.ok(used.size >= 10, [...used].join(', '));
+  for (const name of used) assert.ok(symbols.has(name), `icons.svg has no "${name}"`);
+  // Bookmarks of the old tabs still open their section.
+  assert.match(app, /const OLD_ROUTES = \{ context: 'personas', telegram: 'telegram-posts' \}/);
+  for (const file of ['index.html', 'style.css', 'icons.svg', 'app.js']) {
+    const text = await fs.readFile(new URL(file, publicDir), 'utf8');
+    assert.doesNotMatch(text, /(src|href)=["']https?:|@import|url\(["']?https?:/, `${file} loads nothing from the internet`);
+  }
 });
 
 test('API requires login, a local Host, the custom header and same origin', async t => {
