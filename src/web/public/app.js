@@ -1267,12 +1267,28 @@ const personaNameOf = slug => REGISTRY.data?.catalog.personas.find(p => p.slug =
 const projectNameOf = slug => REGISTRY.data?.catalog.projects.find(p => p.slug === slug)?.name ?? slug;
 const statusBadge = (status, label) => h('span', { class: `badge ${STATUS_KIND[status] ?? 'skipped'}` }, label ?? status);
 
-/** The platform's short sign on its own colour (known platforms), or the first letters of a new one. */
-const PLATFORM_MARKS = { twitter: 'X', linkedin: 'in', telegram: 'TG', threads: '@', discord: 'DC', github: 'GH', instagram: 'IG',
-  tiktok: 'TT', youtube: 'YT', reddit: 'R', steam: 'St', twitch: 'Tw', facebook: 'f', website: 'www', domain: '.', other: '…' };
+/**
+ * The platform's mark on its own colour: its logo from /platforms.svg (Simple
+ * Icons), a short sign where there is no logo (LinkedIn, sites), or the first
+ * letters of a platform EANyra does not know.
+ */
+const PLATFORM_LOGOS = new Set(['twitter', 'telegram', 'threads', 'discord', 'github', 'instagram', 'tiktok', 'youtube',
+  'reddit', 'steam', 'twitch', 'facebook', 'mastodon', 'bluesky']);
+const PLATFORM_MARKS = { linkedin: 'in', website: 'www', domain: '.', other: '…' };
 function platformMark(platform) {
-  return h('span', { class: `platform-mark pf-${PLATFORM_MARKS[platform] ? platform : 'custom'}`, title: platformLabelOf(platform), 'aria-hidden': 'true' },
-    PLATFORM_MARKS[platform] ?? platform.slice(0, 2).toUpperCase());
+  const known = PLATFORM_LOGOS.has(platform) || PLATFORM_MARKS[platform];
+  const node = h('span', { class: `platform-mark pf-${known ? platform : 'custom'}`, title: platformLabelOf(platform), 'aria-hidden': 'true' });
+  if (PLATFORM_LOGOS.has(platform)) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', `/platforms.svg#${platform}`);
+    svg.append(use);
+    node.append(svg);
+  } else {
+    node.append(PLATFORM_MARKS[platform] ?? platform.slice(0, 2).toUpperCase());
+  }
+  return node;
 }
 
 /** An avatar from a https link or the media folder; initials when there is none or it fails. */

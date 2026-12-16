@@ -27,21 +27,24 @@
   --fs-h1: 26px;
   --sidebar: 248px;
   /* Platform marks: the platform's own colour, white sign on it (both themes). */
-  --pf-twitter: #111418;
+  --pf-twitter: #000000;
   --pf-linkedin: #0a66c2;
-  --pf-telegram: #229ed9;
-  --pf-threads: #111418;
+  --pf-telegram: #26a5e4;
+  --pf-threads: #000000;
   --pf-discord: #5865f2;
-  --pf-github: #24292f;
-  --pf-instagram: #c13584;
-  --pf-tiktok: #111418;
-  --pf-youtube: #e62117;
+  --pf-github: #181717;
+  --pf-instagram: #ff0069;
+  --pf-tiktok: #000000;
+  --pf-youtube: #ff0000;
   --pf-reddit: #ff4500;
-  --pf-steam: #1b2838;
+  --pf-steam: #000000;
   --pf-twitch: #9146ff;
-  --pf-facebook: #1877f2;
+  --pf-facebook: #0866ff;
+  --pf-mastodon: #6364ff;
+  --pf-bluesky: #1185fe;
   --pf-web: #4b5563;
   --on-brand: #ffffff;
+  --mark-edge: rgb(255 255 255 / 12%);
   --avatar: 48px;
   --avatar-lg: 72px;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
@@ -341,6 +344,9 @@ dialog img { display: block; margin: 0 auto; background: #fff; padding: 8px; bor
   font-size: var(--fs-xs); font-weight: 700; line-height: 1; letter-spacing: 0;
 }
 h2 .platform-mark { min-width: 28px; height: 28px; font-size: var(--fs-sm); }
+.platform-mark svg { width: 62%; height: 62%; fill: currentColor; }
+/* Dark brand tiles keep an edge on the dark theme. */
+.platform-mark { box-shadow: inset 0 0 0 1px var(--mark-edge); }
 .pf-twitter { background: var(--pf-twitter); }
 .pf-linkedin { background: var(--pf-linkedin); }
 .pf-telegram { background: var(--pf-telegram); }
@@ -354,6 +360,8 @@ h2 .platform-mark { min-width: 28px; height: 28px; font-size: var(--fs-sm); }
 .pf-steam { background: var(--pf-steam); }
 .pf-twitch { background: var(--pf-twitch); }
 .pf-facebook { background: var(--pf-facebook); }
+.pf-mastodon { background: var(--pf-mastodon); }
+.pf-bluesky { background: var(--pf-bluesky); }
 .pf-website, .pf-domain, .pf-other, .pf-custom { background: var(--pf-web); }
 
 @media (max-width: 760px) {

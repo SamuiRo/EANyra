@@ -36,6 +36,7 @@ const STATIC = {
   '/style.css':  ['style.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
   '/icons.svg':  ['icons.svg', 'image/svg+xml'],
+  '/platforms.svg': ['platforms.svg', 'image/svg+xml'],
 };
 const SECURITY_HEADERS = {
   'Content-Security-Policy':

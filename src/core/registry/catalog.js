@@ -21,6 +21,8 @@ export const REGISTRY_PLATFORMS = Object.freeze({
   steam:     { label: 'Steam', mark: 'St' },
   twitch:    { label: 'Twitch', mark: 'Tw' },
   facebook:  { label: 'Facebook', mark: 'f' },
+  mastodon:  { label: 'Mastodon', mark: 'M' },
+  bluesky:   { label: 'Bluesky', mark: 'B' },
   website:   { label: 'Сайт', mark: 'www' },
   domain:    { label: 'Домен', mark: '.' },
   other:     { label: 'Інше', mark: '…' },

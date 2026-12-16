@@ -37,6 +37,10 @@ agent what can be put to work.
   agents unless named.
 - Avatars are a https link or an image saved into the instance media folder
   (`<MEDIA_DIR>/avatars`), checked by its bytes (png, jpg, webp, gif; 3 MB).
+- **Platform logos** on the marks: Simple Icons (CC0), copied once into
+  `src/web/public/platforms.svg` with `LICENSE-simple-icons.md`, served
+  locally; LinkedIn (not in Simple Icons), sites and unknown platforms keep a
+  short text mark. Brand colours from Simple Icons.
 - **A snapshot before migrations**: a database that already has data is copied
   (`VACUUM INTO`) to `<data>/pre-migration/` before new migrations run; the
   last three are kept.
