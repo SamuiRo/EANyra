@@ -67,6 +67,8 @@ test('icons are served from the app itself, every icon the UI names exists, noth
   for (const name of used) assert.ok(symbols.has(name), `icons.svg has no "${name}"`);
   // Bookmarks of the old tabs still open their section.
   assert.match(app, /const OLD_ROUTES = \{ context: 'personas', telegram: 'telegram-posts' \}/);
+  // The icon set's license travels with the icons.
+  assert.match(await fs.readFile(new URL('LICENSE-lucide.txt', publicDir), 'utf8'), /^ISC License/);
   for (const file of ['index.html', 'style.css', 'icons.svg', 'app.js']) {
     const text = await fs.readFile(new URL(file, publicDir), 'utf8');
     assert.doesNotMatch(text, /(src|href)=["']https?:|@import|url\(["']?https?:/, `${file} loads nothing from the internet`);

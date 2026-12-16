@@ -33,9 +33,11 @@ do now.
 
 ### Added
 
-- `icons.svg`: the interface icons, served by the app (`/icons.svg`), drawn
-  for EANyra, ISC like the project (`src/web/public/ICONS.md`). Nothing loads
-  from a CDN.
+- `icons.svg`: the interface icons, [Lucide](https://lucide.dev) copied once
+  from the official repository (commit `be85796`), served by the app
+  (`/icons.svg`). Lucide's license (ISC, MIT for the Feather-derived icons) is
+  in `src/web/public/LICENSE-lucide.txt`; sources and the icon list in
+  `src/web/public/ICONS.md`. Nothing loads from a CDN; no npm dependency.
 
 ## 5.19.0 — 2026-12-16
 
